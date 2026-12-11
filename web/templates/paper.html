@@ -1,0 +1,182 @@
+{% extends "base.html" %}
+{% block title %}{{ p.title if p else "The paper" }} · Alfred{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ asset('paper.css') }}">{% endblock %}
+
+{% macro story(s, lead=false, kicker=none) %}
+<article class="story{{ ' lead' if lead }}" id="{{ s.anchor }}" data-thread="{{ s.thread_id or '' }}" data-headline="{{ s.headline }}">
+  {% if kicker %}<div class="kicker">{{ kicker }}</div>{% endif %}
+  <h2 class="hed">{{ s.headline }}</h2>
+  {% if s.standfirst %}<p class="dek">{{ s.standfirst }}</p>{% endif %}
+  <div class="byline"><span>{{ s.minutes }} min</span>{% if s.story_title and s.story_title != s.headline %}<span class="thread">Story: {{ s.story_title }}</span>{% endif %}</div>
+  <div class="copy">{{ s.body_html|safe }}</div>
+  {% if s.chart_key and s.chart_key in p.charts %}
+  {% set c = p.charts[s.chart_key] %}
+  <figure class="chart" data-chart="{{ s.chart_key }}">
+    <figcaption class="chart-head"><div class="t">{{ c.title }}</div>{% if c.subtitle %}<div class="s">{{ c.subtitle }}</div>{% endif %}</figcaption>
+    <div class="chart-canvas"></div>
+  </figure>
+  {% endif %}
+  {% if s.why_it_matters or s.connects or s.what_next %}
+  <dl class="notes">
+    {% if s.why_it_matters %}<div><dt>Why it matters</dt><dd>{{ s.why_it_matters }}</dd></div>{% endif %}
+    {% if s.connects %}<div><dt>The connection</dt><dd>{{ s.connects }}</dd></div>{% endif %}
+    {% if s.what_next %}<div><dt>What next</dt><dd>{{ s.what_next }}</dd></div>{% endif %}
+  </dl>
+  {% endif %}
+  <button class="askthis" type="button" data-ask="{{ s.anchor }}">Ask about this story</button>
+</article>
+{% endmacro %}
+
+{% block content %}
+{% if not p %}
+<div class="paper empty">
+  <div class="mast"><div class="name">Alfred</div></div>
+  <p class="dek">The first paper has not been printed yet. It is written each morning from 06:30 Melbourne time.</p>
+</div>
+{% else %}
+<div class="reader" id="reader" data-edition="{{ p.id }}">
+<div class="paper">
+  <header class="mast">
+    <div class="name">Alfred</div>
+    <div class="meta">
+      <span>{{ p.date.strftime('%A %-d %B %Y') }}</span>
+      <span>{{ p.minutes }} minute read</span>
+      {% if is_admin and p.usd is not none %}<span>${{ '%.2f'|format(p.usd) }} to write</span>{% endif %}
+      {% if p.versions|length > 1 %}
+      <span class="versions">Version
+        {% for v in p.versions %}<a href="/paper/{{ v.id }}" class="{{ 'on' if v.id == p.id }}" title="{{ v.created_at|utc('%H:%M') }} · {{ v.trigger }}">{{ v.version }}</a>{% endfor %}
+      </span>
+      {% endif %}
+      <a href="/papers">Past papers</a>
+      {% if is_admin %}<form method="post" action="/paper/new" class="newver"><button type="submit">Write a new version</button></form>{% endif %}
+    </div>
+    {% if writing %}<div class="writing">A new version is being written ({{ writing }}). It takes about 20–40 minutes; this page will show it when it is done.</div>{% endif %}
+  </header>
+
+  <nav class="sections" aria-label="Sections">
+    <a href="#front">Front page</a>
+    {% if p.connections %}<a href="#connections">Connections</a>{% endif %}
+    {% for sec in p.sections %}<a href="#sec-{{ sec.key }}">{{ sec.title }}</a>{% endfor %}
+    {% if p.forecasts %}<a href="#futures">Futures</a>{% endif %}
+    {% if p.big_picture %}<a href="#bigpicture">Big picture</a>{% endif %}
+    {% if p.watch %}<a href="#watch">Week ahead</a>{% endif %}
+  </nav>
+
+  <section class="splash">
+    <h1>{{ p.title }}</h1>
+    <p class="standfirst">{{ p.standfirst }}</p>
+    {% if p.front|length > 1 %}
+    <ol class="contents">
+      {% for s in p.front %}<li><a href="#{{ s.anchor }}">{{ s.headline }}</a></li>{% endfor %}
+    </ol>
+    {% endif %}
+  </section>
+
+  <section id="front" class="block" data-section="front">
+    {% for s in p.front %}{{ story(s, lead=loop.first, kicker='Front page' if loop.first else none) }}{% endfor %}
+  </section>
+
+  {% if p.connections %}
+  <section id="connections" class="block band" data-section="connections">
+    <div class="kicker">Connections</div>
+    <p class="intro">Links across today's stories and the past weeks.</p>
+    <div class="cards">
+    {% for c in p.connections %}
+      <div class="card">
+        <h3>{{ c.title }}</h3>
+        <div class="copy">{{ c.body_html|safe }}</div>
+        {% if c.evidence %}<p class="evidence"><strong>Evidence.</strong> {{ c.evidence }}</p>{% endif %}
+      </div>
+    {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% for c in p.columns %}
+  <section id="column-{{ loop.index }}" class="block" data-section="column">
+    <div class="kicker">Column{% if c.by %} · {{ 'from Claude, overnight' if c.by == 'Claude' else 'from the research desk' }}{% endif %}</div>
+    <h2 class="hed">{{ c.title }}</h2>
+    <div class="copy">{{ c.body_html|safe }}</div>
+  </section>
+  {% endfor %}
+
+  {% for sec in p.sections %}
+  <section id="sec-{{ sec.key }}" class="block" data-section="{{ sec.key }}">
+    <div class="sechead">{{ sec.title }}</div>
+    {% for s in sec.stories %}{{ story(s) }}{% endfor %}
+    {% if sec.briefs %}
+    <ul class="briefs">{% for b in sec.briefs %}<li>{{ b.line }}</li>{% endfor %}</ul>
+    {% endif %}
+  </section>
+  {% endfor %}
+
+  {% if p.forecasts %}
+  <section id="futures" class="block" data-section="futures">
+    <div class="sechead">Futures</div>
+    <p class="intro">The paper's open forecasts. Odds move as the evidence does, and every forecast is scored when it resolves{% if p.record.resolved %}: {{ p.record.resolved }} resolved so far, average Brier score {{ p.record.brier }} (0 is perfect, 0.5 is a coin toss on two outcomes){% endif %}.</p>
+    {% for f in p.forecasts %}
+    <div class="forecast">
+      <div class="q">{% if f.is_new %}<span class="tag">New</span>{% endif %}{{ f.question }}</div>
+      <div class="by">By {{ f.resolve_by.strftime('%-d %b %Y') if f.resolve_by else 'open' }}{% if f.story %} · {{ f.story }}{% endif %}</div>
+      {% for s in f.scenarios %}
+      <div class="scen">
+        <div class="bar"><span style="width: {{ s.pct }}%"></span></div>
+        <div class="lab"><strong>{{ s.pct }}%</strong> {{ s.name }}{% if s.delta %} <em class="{{ 'up' if s.delta > 0 else 'down' }}">{{ '%+d'|format(s.delta) }}</em>{% endif %}</div>
+        {% if s.signposts %}<div class="sign">Watch for: {{ s.signposts|join('; ') }}</div>{% endif %}
+      </div>
+      {% endfor %}
+      {% if f.why %}<p class="why">{{ f.why }}</p>{% endif %}
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  {% if p.big_picture %}
+  <section id="bigpicture" class="block band" data-section="bigpicture">
+    <div class="kicker">The big picture{% if p.big_picture.framework %} · {{ p.big_picture.framework }}{% endif %}</div>
+    <h2 class="hed">{{ p.big_picture.title }}</h2>
+    <div class="copy">{{ p.big_picture.body_html|safe }}</div>
+  </section>
+  {% endif %}
+
+  {% if p.watch %}
+  <section id="watch" class="block" data-section="watch">
+    <div class="sechead">The week ahead</div>
+    <table class="watch">
+      {% for w in p.watch %}<tr><th>{{ w.when }}</th><td><strong>{{ w.what }}</strong><span>{{ w.why }}</span></td></tr>{% endfor %}
+    </table>
+  </section>
+  {% endif %}
+
+  {% if p.briefing %}
+  <section id="also" class="block" data-section="also">
+    <div class="sechead">Also today</div>
+    <ul class="briefs">{% for b in p.briefing %}<li>{{ b.line or b.title }}</li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+
+  <footer class="colophon" data-section="end">
+    Alfred explains; it does not advise.
+    {% if is_admin and p.errors %}<details><summary>{{ p.errors|length }} production notes</summary><ul>{% for e in p.errors %}<li>{{ e }}</li>{% endfor %}</ul></details>{% endif %}
+  </footer>
+</div>
+
+<aside class="side" id="side" aria-label="Ask about the paper">
+  <div class="side-head">
+    <div><div class="kicker">Ask Alfred</div><div class="ctx" id="askctx">About today's paper</div></div>
+    <button type="button" class="side-close" id="sideclose" aria-label="Close">×</button>
+  </div>
+  <div class="thread-log" id="log">
+    <p class="hint">Ask anything while you read: what a term means, how a story links to another, what history says. Tap “Ask about this story” under any piece to focus the question on it.</p>
+  </div>
+  <form class="composer" id="askform">
+    <textarea id="askq" rows="2" placeholder="Ask a question…" aria-label="Your question"></textarea>
+    <button type="submit" id="asksend">Ask</button>
+  </form>
+</aside>
+<button type="button" class="askfab" id="askfab">Ask</button>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}<script src="{{ asset('paper.js') }}" defer></script>{% endblock %}

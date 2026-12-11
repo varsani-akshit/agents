@@ -206,11 +206,16 @@ def test_report_is_silent_on_a_quiet_day_and_labels_previews():
     assert "1 idea" in subject
 
 
-def test_scheduler_runs_the_advisor_after_each_close():
-    from scheduler import build_scheduler
+def test_scheduler_writes_the_paper_and_not_the_advisor():
+    """Dec 2026: the trade advisor is retired (kept, not scheduled); the paper
+    is written at 06:30 Melbourne by both schedulers."""
+    from scheduler import EDITION_CRON, RETIRED_JOBS, build_background_scheduler, build_scheduler
 
-    ids = {j.id for j in build_scheduler().get_jobs()}
-    assert {"advise_in", "advise_asx", "advise_us", "retest"} <= ids
+    for sched in (build_scheduler(), build_background_scheduler()):
+        ids = {j.id for j in sched.get_jobs()}
+        assert "edition" in ids and "tick" in ids and "maintenance" in ids
+        assert not ids & set(RETIRED_JOBS)
+    assert EDITION_CRON["timezone"] == "Australia/Melbourne" and EDITION_CRON["hour"] == 6
 
 
 # ───────────────────────────── second batch ─────────────────────────────────

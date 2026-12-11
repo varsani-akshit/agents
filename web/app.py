@@ -17,7 +17,7 @@ import logging
 import os
 import re
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import markdown as md
@@ -294,10 +294,24 @@ def page(request: Request, name: str, ctx: dict) -> HTMLResponse:
     ctx["is_admin"] = auth.is_admin(request)
     ctx["display_name"] = auth.display_name(request)
     ctx["first_name"] = auth.first_name(request)
-    if ctx["is_admin"]:
+    ctx["stocks_on"] = STOCKS_ON
+    if ctx["is_admin"] and STOCKS_ON:
         row = db.one("SELECT count(*) AS n FROM ideas WHERE status IN ('open', 'filled')")
         ctx["nav_open_ideas"] = row and row["n"]
     return templates.TemplateResponse(request, name, ctx)
+
+
+# ─────────────────────────── retired surfaces ───────────────────────────────
+# Dec 2026: Alfred became a newspaper. The trade advisor's pages are hidden and
+# refused, their data left as it was, so setting MIA_STOCKS=1 revives them.
+STOCKS_ON = os.getenv("MIA_STOCKS", "0") == "1"
+RETIRED_PATHS = ("/portfolio", "/ideas", "/simulations", "/markets", "/charts",
+                 "/brokers", "/alerts", "/api/chart/stock", "/api/chart/setup",
+                 "/api/chart/record")
+
+
+def _retired(path: str) -> bool:
+    return any(path == p or path.startswith(p + "/") for p in RETIRED_PATHS)
 
 
 # ─────────────────────────────── auth gate ──────────────────────────────────
@@ -313,6 +327,12 @@ async def require_login(request: Request, call_next):
         return RedirectResponse("/login", status_code=303)
     if (auth.is_admin_path(request.url.path)
             and auth.current_user(request) and not auth.is_admin(request)):
+        return RedirectResponse("/", status_code=303)
+    if not STOCKS_ON and _retired(request.url.path):
+        # The stock advisor is switched off, not deleted: its pages answer
+        # with the paper until MIA_STOCKS=1 brings them back.
+        if request.url.path.startswith("/api/"):
+            return JSONResponse({"error": "retired"}, 410)
         return RedirectResponse("/", status_code=303)
     if auth.is_public(request.url.path) or auth.current_user(request):
         # Starlette only re-issues the cookie when the session dict changes, so
@@ -409,13 +429,200 @@ def _digest_page(request: Request, d: dict | None) -> HTMLResponse:
 
 @app.get("/", response_class=HTMLResponse)
 async def home(request: Request):
-    """Today, for the owner: what to act on. A reader gets the brief."""
-    if not auth.is_admin(request):
-        return _digest_page(request, latest_digest())
-    from web import dashboard
+    """The paper. (The old trading dashboard returns with MIA_STOCKS=1.)"""
+    if STOCKS_ON and auth.is_admin(request) and request.query_params.get("view") == "today":
+        from web import dashboard
 
-    ctx = await asyncio.to_thread(dashboard.today)
-    return page(request, "today.html", {**ctx, "active": "today"})
+        ctx = await asyncio.to_thread(dashboard.today)
+        return page(request, "today.html", {**ctx, "active": "today"})
+    return await _paper_page(request, None)
+
+
+@app.get("/paper", response_class=HTMLResponse)
+async def paper_latest(request: Request):
+    return await _paper_page(request, None)
+
+
+@app.get("/paper/{edition_id}", response_class=HTMLResponse)
+async def paper_one(request: Request, edition_id: int):
+    return await _paper_page(request, edition_id)
+
+
+async def _paper_page(request: Request, edition_id: int | None):
+    from paper import render
+
+    def build():
+        eid = edition_id or render.latest_id()
+        e = render.load(eid) if eid else None
+        return render.model(e) if e else None
+
+    p = await asyncio.to_thread(build)
+    return page(request, "paper.html", {
+        "p": p, "active": "paper", "writing": _WRITING.get("since"),
+        "charts_json": json.dumps((p or {}).get("charts") or {}, default=str)})
+
+
+@app.get("/map", response_class=HTMLResponse)
+async def memory_map(request: Request):
+    from paper import knowledge, sections
+
+    return page(request, "map.html", {"active": "map",
+                                      "sections": [(k, sections.title(k)) for k in sections.ORDER],
+                                      "types": [(k, v[0]) for k, v in knowledge.TYPES.items()]})
+
+
+@app.get("/api/mind")
+async def api_mind(section: str = "", region: str = "", days: int = 0, status: str = "",
+                   kind: str = "", q: str = "", conf: float = 0.0, history: int = 0):
+    from paper import knowledge
+
+    out = await asyncio.to_thread(knowledge.tree, section[:200], region[:200], max(0, min(days, 365)),
+                                  status[:20], kind[:80], q.strip()[:80], max(0.0, min(conf, 1.0)), bool(history))
+    return JSONResponse(json.loads(json.dumps(out, default=str)))
+
+
+@app.get("/api/mind/insight/{iid}")
+async def api_mind_insight(iid: int):
+    from paper import knowledge
+
+    d = await asyncio.to_thread(knowledge.insight, iid)
+    if not d:
+        return JSONResponse({"error": "not found"}, 404)
+    return JSONResponse(json.loads(json.dumps(d, default=str)))
+
+
+_WRITING: dict = {}
+
+
+@app.post("/paper/new")
+async def paper_new(request: Request):
+    """Owner only: write a new version of today's paper now, without emailing it."""
+    import threading
+
+    if not auth.is_admin(request):
+        return RedirectResponse("/", status_code=303)
+    if not _WRITING:
+        _WRITING["since"] = datetime.now(timezone.utc).strftime("%H:%M UTC")
+
+        def work():
+            from brain import client
+            from paper import edition
+
+            client.AUTONOMOUS = False
+            try:
+                edition.run(dry=True, trigger="manual")
+            except Exception:  # noqa: BLE001
+                log.exception("manual edition failed")
+            finally:
+                _WRITING.clear()
+
+        threading.Thread(target=work, daemon=True, name="edition-manual").start()
+    return RedirectResponse("/", status_code=303)
+
+
+@app.get("/papers", response_class=HTMLResponse)
+async def papers(request: Request):
+    rows = db.query("""SELECT id, edition_date, version, title, payload->>'standfirst' AS standfirst,
+                              usd, seconds FROM editions WHERE status='published'
+                       ORDER BY created_at DESC LIMIT 200""")
+    return page(request, "papers.html", {"editions": rows, "active": "papers"})
+
+
+@app.post("/api/paper/read")
+async def paper_read(request: Request):
+    try:
+        b = await request.json()
+        db.execute("INSERT INTO reads (edition_id, section, event, seconds) VALUES (%s,%s,%s,%s)",
+                   (int(b.get("edition") or 0) or None, (b.get("section") or None),
+                    str(b.get("event") or "open")[:20], b.get("seconds")))
+    except Exception:  # noqa: BLE001 - a lost reading record is not worth an error
+        pass
+    return {"ok": True}
+
+
+@app.post("/api/paper/contribution")
+async def paper_contribution(request: Request):
+    """A column or research notes from Alfred's Claude scheduled task.
+
+    Authenticated by a bearer token (MIA_CONTRIBUTION_TOKEN) rather than a
+    session; with no token configured the endpoint is closed. CLAUDE_TASK.md
+    holds the task's instructions.
+    """
+    import hmac
+    from zoneinfo import ZoneInfo
+
+    token = os.getenv("MIA_CONTRIBUTION_TOKEN", "")
+    given = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+    if not token or not hmac.compare_digest(given.encode(), token.encode()):
+        return JSONResponse({"error": "unauthorised"}, 401)
+    try:
+        b = await request.json()
+    except ValueError:
+        return JSONResponse({"error": "body must be JSON"}, 400)
+    kind = b.get("kind") if b.get("kind") in ("column", "notes") else None
+    body = (b.get("body") or "").strip()
+    if not kind or len(body) < 200:
+        return JSONResponse({"error": "need kind 'column' or 'notes' and a body of 200+ characters"}, 400)
+    for_date = datetime.now(ZoneInfo("Australia/Melbourne")).date()
+    if datetime.now(ZoneInfo("Australia/Melbourne")).hour >= 8:
+        for_date += timedelta(days=1)      # after the paper is out: it is for tomorrow's
+    row = db.one("""INSERT INTO contributions (for_date, kind, title, body)
+                    VALUES (%s,%s,%s,%s) RETURNING id""",
+                 (for_date, kind, (b.get("title") or "")[:200] or None, body[:40000]))
+    return {"ok": True, "id": row["id"], "for_date": str(for_date)}
+
+
+@app.post("/api/paper/ask")
+async def paper_ask(request: Request):
+    """The side panel: a question asked while reading, grounded in the paper.
+
+    The agent is the same one /ask uses (archive, memory, web search); the
+    question arrives with the story being read and the paper's front page, so
+    "what does this mean" has a "this".
+    """
+    from brain import client, spend
+    from paper import render
+
+    b = await request.json()
+    q = (b.get("question") or "").strip()
+    if not q:
+        return JSONResponse({"error": "empty question"}, 400)
+    owner = auth.username_of(request)
+    try:
+        spend.guard(owner)
+    except spend.OverBudget as over:
+        return JSONResponse({"error": str(over)}, 402)
+    client.AUTONOMOUS = False
+
+    e = render.load(int(b.get("edition") or 0)) if b.get("edition") else None
+    context = ""
+    if e:
+        m = render.model(e)
+        pieces = m["front"] + [s for sec in m["sections"] for s in sec["stories"]]
+        story = next((s for s in pieces if s["anchor"] == b.get("story")), None)
+        context = (f"The reader is reading Alfred's paper of {m['date']:%d %B %Y}, "
+                   f"titled \"{m['title']}\". {m['standfirst']}\n"
+                   f"Its front page: " + "; ".join(s.get("headline") or "" for s in m["front"]) + ".\n")
+        if story:
+            context += (f"\nThey are asking about this story:\n# {story.get('headline')}\n"
+                        f"{story.get('body')}\nWhy it matters: {story.get('why_it_matters')}\n"
+                        f"What next: {story.get('what_next')}\n")
+    question = (f"{context}\nTheir question: {q}\n\nAnswer as the paper's analyst: explain, "
+                f"connect to history and to other stories where it helps, and do not give "
+                f"buy or sell advice.") if context else q
+    try:
+        from brain import ask as ask_mod
+
+        with spend.charged_to(owner):
+            result = await asyncio.to_thread(lambda: ask_mod.ask(question, owner=owner))
+        answer = result.get("answer") or result.get("text") or ""
+        if not answer.strip():
+            return JSONResponse({"error": result.get("stopped") or "no answer"}, 500)
+        return {"html": render_markdown(answer, result.get("charts") or {}),
+                "charts": result.get("charts") or {}, "id": result.get("analysis_id")}
+    except Exception as exc:  # noqa: BLE001
+        log.exception("paper ask failed")
+        return JSONResponse({"error": f"{type(exc).__name__}: {exc}"[:300]}, 500)
 
 
 @app.get("/brief", response_class=HTMLResponse)

@@ -63,6 +63,35 @@ class OpenAIEmbeddings(_Provider):
         return [d["embedding"] for d in sorted(data, key=lambda d: d["index"])]
 
 
+class AzureEmbeddings(_Provider):
+    """text-embedding-3 on Azure Foundry, cut to DIM dimensions. Chosen only
+    with MIA_EMBED_PROVIDER=azure: switching providers re-embeds the corpus,
+    because vectors from two models cannot be compared."""
+    name = "azure"
+    max_batch = 96
+
+    @property
+    def model(self) -> str:  # type: ignore[override]
+        from brain import azure
+
+        return azure.deployment("EMBED")
+
+    def available(self) -> bool:
+        from brain import azure
+
+        return os.getenv("MIA_EMBED_PROVIDER", "").lower() == "azure" and azure.ready("EMBED")
+
+    def call(self, texts: list[str], input_type: str) -> list[list[float]]:
+        from brain import azure
+
+        base, headers = azure.openai_base(self.model)
+        r = httpx.post(f"{base}/embeddings", headers=headers,
+                       json={"model": self.model, "input": texts, "dimensions": DIM}, timeout=120)
+        r.raise_for_status()
+        data = r.json()["data"]
+        return [d["embedding"] for d in sorted(data, key=lambda d: d["index"])]
+
+
 class GeminiEmbeddings(_Provider):
     name = "gemini"
     model = "gemini-embedding-001"
@@ -117,7 +146,7 @@ class VoyageEmbeddings(_Provider):
         return [d["embedding"] for d in sorted(data, key=lambda d: d["index"])]
 
 
-_CHAIN: list[_Provider] = [OpenAIEmbeddings(), GeminiEmbeddings(), VoyageEmbeddings()]
+_CHAIN: list[_Provider] = [OpenAIEmbeddings(), AzureEmbeddings(), GeminiEmbeddings(), VoyageEmbeddings()]
 _active: _Provider | None = None
 
 

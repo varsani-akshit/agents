@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import logging
 import os
+import random
+import time
 
 import httpx
 
@@ -25,7 +27,14 @@ from brain import spend
 
 log = logging.getLogger("mia.decide")
 
-DEPLOYMENT = os.getenv("AZURE_DEPLOY_DECISION", "Decision-1")
+def deployment() -> str:
+    from brain import azure
+
+    return azure.deployment("DECISION")
+
+
+# Kept for callers that read the name; resolved per call by deployment().
+DEPLOYMENT = deployment()
 USD_PER_M_INPUT = 0.05   # list price ~$0.04; rounded up so the caps stay safe
 
 
@@ -34,17 +43,24 @@ class DecisionError(RuntimeError):
 
 
 def available() -> bool:
-    return bool(os.getenv("AZURE_FOUNDRY_ENDPOINT") and os.getenv("AZURE_FOUNDRY_API_KEY"))
+    from brain import azure
+
+    return azure.ready("DECISION")
 
 
-def _url() -> str:
-    ep = os.environ["AZURE_FOUNDRY_ENDPOINT"].rstrip("/")
-    for tail in ("/openai/v1", "/openai"):
-        if ep.endswith(tail):
-            ep = ep[: -len(tail)]
-    if "/api/projects/" in ep:
-        ep = ep.split("/api/projects/")[0]
-    return f"{ep}/providers/microsoft/v1/systemone"
+RETRIES = 4
+
+
+def _target() -> tuple[str, str]:
+    """(URL, key) for System 1: Decision's own endpoint if set, else the shared one.
+    A full …/systemone URL is used as given."""
+    from brain import azure
+
+    ep, key = azure.credentials("DECISION")
+    ep = (ep or "").rstrip("/")
+    if ep.endswith("/systemone"):
+        return ep, key
+    return f"{azure.resource_root(ep)}/providers/microsoft/v1/systemone", key
 
 
 def ask(state: str, questions: dict[str, dict], *, purpose: str, timeout: float = 60) -> dict:
@@ -59,12 +75,24 @@ def ask(state: str, questions: dict[str, dict], *, purpose: str, timeout: float 
     from brain import client
 
     client.check_budget(0.0005)
-    try:
-        r = httpx.post(_url(), timeout=timeout,
-                       headers={"api-key": os.environ["AZURE_FOUNDRY_API_KEY"]},
-                       json={"model": DEPLOYMENT, "state": state[:60000], "questions": questions})
-    except httpx.HTTPError as exc:
-        raise DecisionError(f"{purpose}: {exc}") from exc
+    # Decision-1 answers "server overloaded" (429) under bursts well inside the
+    # deployment's quota. A short backoff almost always clears it, and is far
+    # cheaper than handing the question to System 2.
+    for attempt in range(RETRIES + 1):
+        try:
+            url, key = _target()
+            r = httpx.post(url, timeout=timeout, headers={"api-key": key},
+                           json={"model": deployment(), "state": state[:60000], "questions": questions})
+        except httpx.HTTPError as exc:
+            if attempt < RETRIES:
+                time.sleep(1.0 * (attempt + 1))
+                continue
+            raise DecisionError(f"{purpose}: {exc}") from exc
+        if r.status_code in (429, 500, 502, 503) and attempt < RETRIES:
+            wait = float(r.headers.get("retry-after") or 0) or (1.5 * 2 ** attempt + random.random())
+            time.sleep(min(wait, 12))
+            continue
+        break
     if r.status_code != 200:
         raise DecisionError(f"{purpose}: HTTP {r.status_code} {r.text[:200]}")
     body = r.json()
@@ -74,5 +102,5 @@ def ask(state: str, questions: dict[str, dict], *, purpose: str, timeout: float 
     db.execute(
         """INSERT INTO api_calls (provider, model, purpose, input_tokens, output_tokens, usd, owner)
            VALUES ('azure', %s, %s, %s, %s, %s, %s)""",
-        (DEPLOYMENT, purpose, itok, otok, usd, spend.owner()))
+        (deployment(), purpose, itok, otok, usd, spend.owner()))
     return body.get("answers") or {}

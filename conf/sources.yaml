@@ -205,3 +205,105 @@
   url: https://news.google.com/rss/search?q=budget+deficit+OR+%22fiscal+policy%22+OR+%22government+spending%22+OR+tariffs+when:3d&hl=en-US&gl=US&ceid=US:en
   tier: 2
   proxy: true
+
+# ─── The newspaper's wider beat (added 2026-12-11, each verified live) ───────
+# The paper covers politics, geopolitics, companies, technology and the planet,
+# not only the metals-and-money complex above. System 1's gate drops what does
+# not matter, so these can be broad.
+- name: BBC — world
+  url: https://feeds.bbci.co.uk/news/world/rss.xml
+  tier: 2
+- name: BBC — science and environment
+  url: https://feeds.bbci.co.uk/news/science_and_environment/rss.xml
+  tier: 2
+- name: BBC — technology
+  url: https://feeds.bbci.co.uk/news/technology/rss.xml
+  tier: 2
+- name: Al Jazeera — all
+  url: https://www.aljazeera.com/xml/rss/all.xml
+  tier: 2
+- name: AP (proxy)
+  url: https://news.google.com/rss/search?q=site:apnews.com+when:2d&hl=en-US&gl=US&ceid=US:en
+  tier: 2
+  proxy: true
+- name: Reuters — world (proxy)
+  url: https://news.google.com/rss/search?q=site:reuters.com+world+when:2d&hl=en-US&gl=US&ceid=US:en
+  tier: 2
+  proxy: true
+- name: Reuters — business (proxy)
+  url: https://news.google.com/rss/search?q=site:reuters.com+business+when:2d&hl=en-US&gl=US&ceid=US:en
+  tier: 2
+  proxy: true
+- name: ABC News — Australia
+  url: https://www.abc.net.au/news/feed/2942460/rss.xml
+  tier: 2
+- name: ABC News — politics (AU)
+  url: https://www.abc.net.au/news/feed/51120/rss.xml
+  tier: 2
+- name: The Hindu — national
+  url: https://www.thehindu.com/news/national/feeder/default.rss
+  tier: 2
+- name: Indian Express — India
+  url: https://indianexpress.com/section/india/feed/
+  tier: 2
+- name: Politico — US politics
+  url: https://rss.politico.com/politics-news.xml
+  tier: 2
+- name: NPR — politics
+  url: https://feeds.npr.org/1014/rss.xml
+  tier: 2
+- name: Lowy Institute — The Interpreter
+  url: https://www.lowyinstitute.org/the-interpreter/rss.xml
+  tier: 3
+- name: Think tanks (proxy)
+  url: https://news.google.com/rss/search?q=site:cfr.org+OR+site:brookings.edu+OR+site:chathamhouse.org+OR+site:orfonline.org+OR+site:piie.com+when:3d&hl=en-US&gl=US&ceid=US:en
+  tier: 3
+  proxy: true
+- name: Nature — news
+  url: https://www.nature.com/nature.rss
+  tier: 2
+- name: Science — news
+  url: https://www.science.org/rss/news_current.xml
+  tier: 2
+- name: MIT Technology Review
+  url: https://www.technologyreview.com/feed/
+  tier: 2
+- name: Ars Technica
+  url: https://feeds.arstechnica.com/arstechnica/index
+  tier: 3
+- name: USGS — significant earthquakes
+  url: https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/significant_week.atom
+  tier: 1
+  official: true
+- name: SEC — press releases
+  url: https://www.sec.gov/news/pressreleases.rss
+  tier: 1
+  official: true
+- name: World Bank (proxy)
+  url: https://news.google.com/rss/search?q=%22World+Bank%22+report+OR+forecast+when:3d&hl=en-US&gl=US&ceid=US:en
+  tier: 2
+  proxy: true
+- name: Disease outbreaks (proxy)
+  url: https://news.google.com/rss/search?q=%22World+Health+Organization%22+OR+outbreak+OR+pandemic+OR+epidemic+when:3d&hl=en-US&gl=US&ceid=US:en
+  tier: 2
+  proxy: true
+- name: Lawsuits and regulators against companies (proxy)
+  url: https://news.google.com/rss/search?q=%22antitrust%22+OR+%22lawsuit+against%22+OR+%22fined%22+OR+%22probe+into%22+company+when:2d&hl=en-US&gl=US&ceid=US:en
+  tier: 2
+  proxy: true
+- name: Capital flows and deals (proxy)
+  url: https://news.google.com/rss/search?q=%22acquisition%22+OR+%22merger%22+OR+%22sovereign+wealth+fund%22+OR+%22capital+outflows%22+billion+when:2d&hl=en-US&gl=US&ceid=US:en
+  tier: 2
+  proxy: true
+- name: Elections and governments (proxy)
+  url: https://news.google.com/rss/search?q=election+OR+%22prime+minister%22+OR+%22no-confidence%22+OR+coalition+government+when:2d&hl=en-US&gl=US&ceid=US:en
+  tier: 2
+  proxy: true
+- name: Climate, drought and floods (proxy)
+  url: https://news.google.com/rss/search?q=drought+OR+floods+OR+heatwave+OR+cyclone+crops+OR+economy+when:2d&hl=en-US&gl=US&ceid=US:en
+  tier: 2
+  proxy: true
+- name: AI and frontier technology (proxy)
+  url: https://news.google.com/rss/search?q=%22artificial+intelligence%22+OR+semiconductor+OR+%22quantum+computing%22+OR+fusion+breakthrough+when:2d&hl=en-US&gl=US&ceid=US:en
+  tier: 2
+  proxy: true

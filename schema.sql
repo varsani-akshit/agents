@@ -749,3 +749,201 @@ CREATE TABLE IF NOT EXISTS dead_listings (
   first_miss  TIMESTAMPTZ NOT NULL DEFAULT now(),
   retry_after TIMESTAMPTZ NOT NULL DEFAULT now() + interval '30 days'
 );
+
+-- ═════════════════════════ the newspaper (Dec 2026) ═════════════════════════
+-- Alfred's purpose changed from trade ideas to a personal morning paper. The
+-- tables above that serve the old advisor stay, stale, so it can be revived.
+
+-- System 1: every judgement Decision-1 (or its fallback) makes, with the
+-- probabilities, so thresholds can be tuned and the daily audit can compare.
+CREATE TABLE IF NOT EXISTS judgements (
+    id          BIGSERIAL PRIMARY KEY,
+    purpose     TEXT NOT NULL,             -- gate | section | thread | novelty | rank | signpost | link | ...
+    subject     TEXT,                      -- e.g. 'doc:123', 'thread:9', 'forecast:4'
+    question    TEXT NOT NULL,             -- question id
+    answer      JSONB NOT NULL,            -- {"p": 0.82} | {"choice": "...", "confidence": 0.7, "probabilities": {...}} | {"score": 7}
+    model       TEXT NOT NULL,             -- which judge answered
+    escalated   BOOLEAN NOT NULL DEFAULT false,
+    audit       JSONB,                     -- System 2's re-judgement, when sampled
+    qdef        JSONB,                     -- the question, kept only for sampled rows
+    state       TEXT,                      -- the text judged, kept only for sampled rows
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS judgements_created_idx ON judgements (created_at DESC);
+CREATE INDEX IF NOT EXISTS judgements_subject_idx ON judgements (subject);
+
+-- The gate and the sorting, on the document itself.
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS gate      BOOLEAN;      -- NULL = not judged yet
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS gate_p    DOUBLE PRECISION;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS section   TEXT;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS regions   JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS is_opinion BOOLEAN;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS thread_id BIGINT;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS adds_news BOOLEAN;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS threaded_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS documents_gate_idx ON documents (gate) WHERE gate IS NULL;
+CREATE INDEX IF NOT EXISTS documents_thread_idx ON documents (thread_id);
+
+-- A story that lasts: the unit the paper reasons about. Articles attach to it;
+-- the paper reports what changed in it.
+CREATE TABLE IF NOT EXISTS threads (
+    id           BIGSERIAL PRIMARY KEY,
+    title        TEXT NOT NULL,
+    section      TEXT NOT NULL,
+    regions      JSONB NOT NULL DEFAULT '[]',
+    summary      TEXT NOT NULL DEFAULT '',       -- the story so far, rewritten as it grows
+    status       TEXT NOT NULL DEFAULT 'active', -- active | dormant | closed
+    doc_count    INT NOT NULL DEFAULT 0,
+    first_seen   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_update  TIMESTAMPTZ NOT NULL DEFAULT now(),  -- last article that added news
+    last_reported TIMESTAMPTZ,                        -- last time the paper covered it
+    scores       JSONB NOT NULL DEFAULT '{}',         -- latest System 1 rank scores
+    summary_at   TIMESTAMPTZ,                         -- when the story so far was last rewritten
+    embedding    vector(1024),
+    embed_model  TEXT
+);
+CREATE INDEX IF NOT EXISTS threads_status_idx ON threads (status, last_update DESC);
+CREATE INDEX IF NOT EXISTS threads_embedding_idx ON threads USING hnsw (embedding vector_cosine_ops);
+
+-- The timeline of a thread: one line per article that added news.
+CREATE TABLE IF NOT EXISTS thread_events (
+    id         BIGSERIAL PRIMARY KEY,
+    thread_id  BIGINT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    doc_id     BIGINT,
+    happened   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    line       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS thread_events_thread_idx ON thread_events (thread_id, happened DESC);
+
+-- Living files: one per country and per theme, kept current. Versioned like
+-- the world model so the history of a view is kept.
+CREATE TABLE IF NOT EXISTS dossiers (
+    id          BIGSERIAL PRIMARY KEY,
+    key         TEXT NOT NULL,              -- 'country:US', 'theme:ai-capex'
+    kind        TEXT NOT NULL,              -- country | theme
+    name        TEXT NOT NULL,
+    body        TEXT NOT NULL,              -- markdown
+    cycles      JSONB NOT NULL DEFAULT '{}',-- {"debt": "...", "internal_order": "...", ...}
+    version     INT NOT NULL DEFAULT 1,
+    edition_id  BIGINT,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (key, version)
+);
+
+-- The forecast ledger: every forecast the paper makes, scored when it resolves.
+CREATE TABLE IF NOT EXISTS forecasts (
+    id           BIGSERIAL PRIMARY KEY,
+    thread_id    BIGINT REFERENCES threads(id) ON DELETE SET NULL,
+    question     TEXT NOT NULL,             -- "Will the RBA cut by March 2027?"
+    scenarios    JSONB NOT NULL,            -- [{"name","p","signposts":[...]}]
+    resolve_by   DATE,
+    status       TEXT NOT NULL DEFAULT 'open',  -- open | resolved | void
+    outcome      TEXT,                      -- scenario name that happened
+    brier        DOUBLE PRECISION,
+    history      JSONB NOT NULL DEFAULT '[]',   -- [{"at","scenarios","why"}]
+    edition_id   BIGINT,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    resolved_at  TIMESTAMPTZ
+);
+
+-- The morning paper itself.
+CREATE TABLE IF NOT EXISTS editions (
+    id          BIGSERIAL PRIMARY KEY,
+    edition_date DATE NOT NULL,             -- Melbourne date
+    title       TEXT NOT NULL,
+    payload     JSONB NOT NULL,             -- sections, stories, charts, forecasts
+    status      TEXT NOT NULL DEFAULT 'published',
+    usd         DOUBLE PRECISION,
+    seconds     DOUBLE PRECISION,
+    emailed_at  TIMESTAMPTZ,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Every run is kept: the first of a day is version 1, re-runs add versions.
+ALTER TABLE editions ADD COLUMN IF NOT EXISTS version INT NOT NULL DEFAULT 1;
+ALTER TABLE editions ADD COLUMN IF NOT EXISTS trigger TEXT NOT NULL DEFAULT 'schedule';
+CREATE INDEX IF NOT EXISTS editions_date_idx ON editions (edition_date DESC, created_at DESC);
+
+-- What the reader actually read: the measure of whether the paper works.
+CREATE TABLE IF NOT EXISTS reads (
+    id          BIGSERIAL PRIMARY KEY,
+    edition_id  BIGINT,
+    section     TEXT,
+    event       TEXT NOT NULL,              -- open | section_seen | finished | email_open
+    seconds     DOUBLE PRECISION,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Contributions from outside the pipeline: a Claude scheduled task (Max plan)
+-- posts an overnight column or research notes here. The paper uses what has
+-- arrived by the time the editor starts, and never waits for it.
+CREATE TABLE IF NOT EXISTS contributions (
+    id          BIGSERIAL PRIMARY KEY,
+    for_date    DATE NOT NULL,              -- the Melbourne date of the paper it is for
+    source      TEXT NOT NULL DEFAULT 'claude',
+    kind        TEXT NOT NULL,              -- column | notes
+    title       TEXT,
+    body        TEXT NOT NULL,
+    used_in     BIGINT,                     -- editions.id
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS contributions_date_idx ON contributions (for_date);
+
+-- The knowledge base behind the mind map (paper/knowledge.py): insights,
+-- not sources. root → section → theme → insight; sources sit underneath.
+-- Clusters are not chosen by us: every refresh re-clusters what is known
+-- into topics (level 2) and domains (level 1), keeping a cluster's identity
+-- and name while its membership holds.
+CREATE TABLE IF NOT EXISTS k_clusters (
+    id          BIGSERIAL PRIMARY KEY,
+    level       INT NOT NULL,                       -- 1 domain | 2 topic
+    parent_id   BIGINT,
+    title       TEXT NOT NULL,
+    summary     TEXT,
+    needs_name  BOOLEAN NOT NULL DEFAULT true,
+    members     BIGINT[] NOT NULL DEFAULT '{}',     -- insight ids at the last clustering
+    status      TEXT NOT NULL DEFAULT 'live',       -- live | retired
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS k_insights (
+    id             BIGSERIAL PRIMARY KEY,
+    topic_id       BIGINT,
+    claim          TEXT NOT NULL,
+    why            TEXT,
+    kind           TEXT NOT NULL DEFAULT 'event',      -- memory type: event | data | stance | risk | trend | cause | structure
+    shelf_days     INT NOT NULL DEFAULT 30,            -- how long it holds without being reconfirmed
+    section        TEXT,
+    regions        JSONB NOT NULL DEFAULT '[]',
+    thread_ids     BIGINT[] NOT NULL DEFAULT '{}',
+    confidence     REAL,
+    status         TEXT NOT NULL DEFAULT 'live',       -- live | contested | superseded | retired
+    status_note    TEXT,
+    status_at      TIMESTAMPTZ,
+    superseded_by  BIGINT,
+    contradicts    BIGINT,
+    confirmations  INT NOT NULL DEFAULT 1,
+    first_seen     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_confirmed TIMESTAMPTZ NOT NULL DEFAULT now(),
+    embedding      vector(1024),
+    embed_model    TEXT
+);
+CREATE INDEX IF NOT EXISTS k_insights_status_idx ON k_insights (status, section);
+CREATE INDEX IF NOT EXISTS k_insights_embedding_idx ON k_insights USING hnsw (embedding vector_cosine_ops);
+CREATE TABLE IF NOT EXISTS k_sources (
+    insight_id  BIGINT NOT NULL REFERENCES k_insights(id) ON DELETE CASCADE,
+    doc_id      BIGINT NOT NULL,
+    added_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (insight_id, doc_id)
+);
+CREATE TABLE IF NOT EXISTS k_links (
+    a           BIGINT NOT NULL,
+    b           BIGINT NOT NULL,
+    p           REAL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (a, b)
+);
+CREATE TABLE IF NOT EXISTS k_runs (
+    id     BIGSERIAL PRIMARY KEY,
+    at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    stats  JSONB
+);

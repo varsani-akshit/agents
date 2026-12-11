@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="light">
 <meta name="theme-color" content="#F4F5F4" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#050605" media="(prefers-color-scheme: dark)">
 <title>{% block title %}Alfred{% endblock %}</title>
 <link rel="preload" href="{{ asset('fonts/geist.woff2') }}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{ asset('style.css') }}">
+{% block head %}{% endblock %}
 <link rel="icon" href="{{ FAVICON }}">
 </head>
 <body>
@@ -21,6 +21,9 @@
   'simulations': '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="m19 9-5 5-4-4-3 3"/>',
   'brief': '<path d="M15 18h-5"/><path d="M18 14h-8"/><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-4 0v-9a2 2 0 0 1 2-2h2"/><rect x="10" y="6" width="8" height="4" rx="1"/>',
   'ask': '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
+  'paper': '<path d="M15 18h-5"/><path d="M18 14h-8"/><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-4 0v-9a2 2 0 0 1 2-2h2"/><rect x="10" y="6" width="8" height="4" rx="1"/>',
+  'papers': '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
+  'map': '<circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="5" r="2.5"/><circle cx="12" cy="18" r="2.5"/><circle cx="19" cy="15" r="1.8"/><path d="M7.3 7.2 10.5 16M17 6.3 13.4 16.3M7.4 6 16.5 5.2M17.4 15.6 14.4 17.3"/>',
   'status': '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>',
 } %}
 {% macro icon(name) %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{ ICONS[name]|safe }}</svg>{% endmacro %}
@@ -28,9 +31,12 @@
    the owner, currently all disabled) get the brief and Ask only — the
    middleware refuses the rest anyway, so hiding a link is presentation, not
    the security boundary. #}
-{% set NAV = ([('/', 'today', 'Today'), ('/portfolio', 'portfolio', 'Portfolio'),
-               ('/ideas', 'ideas', 'Ideas'), ('/simulations', 'simulations', 'Simulations')] if is_admin else [])
-             + [('/brief', 'brief', 'Brief'), ('/ask', 'ask', 'Ask')] %}
+{# Since Dec 2026 Alfred is a newspaper; the trading pages come back with
+   MIA_STOCKS=1 (stocks_on). #}
+{% set NAV = [('/', 'paper', 'Today\'s paper'), ('/map', 'map', 'Memory map'), ('/papers', 'papers', 'Past papers'), ('/ask', 'ask', 'Ask')]
+             + ([('/?view=today', 'today', 'Trading'), ('/portfolio', 'portfolio', 'Portfolio'),
+                 ('/ideas', 'ideas', 'Ideas'), ('/simulations', 'simulations', 'Simulations')]
+                if is_admin and stocks_on else []) %}
 {% block chrome %}
 <header class="topbar">
   <button class="burger" id="burger" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="rail">

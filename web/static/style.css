@@ -58,7 +58,9 @@
   color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
+/* Light only since the newspaper (Dec 2026): the reader asked for a light
+   paper. The dark tokens are kept, switched off, for a future toggle. */
+@media not all {
   :root {
     --bg: #050605;
     --surface: #0D0F0E;
