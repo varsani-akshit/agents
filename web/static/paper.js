@@ -21,6 +21,13 @@
     });
   });
 
+  // Charts inside a closed "Read more" have no size until it opens.
+  $$("details.more").forEach(function (d) {
+    d.addEventListener("toggle", function () {
+      if (d.open) setTimeout(function () { window.dispatchEvent(new Event("resize")); }, 30);
+    });
+  });
+
   /* section nav highlight + reading record */
   var links = {};
   $$(".sections a").forEach(function (a) { links[a.getAttribute("href").slice(1)] = a; });

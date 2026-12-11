@@ -367,3 +367,64 @@ def test_rank_weights_lead_with_markets_and_drop_what_moves_nothing():
 
     assert max(rank.WEIGHTS, key=rank.WEIGHTS.get) == "markets"
     assert abs(sum(rank.WEIGHTS.values()) - 1.0) < 1e-9
+
+
+def test_stories_lead_with_a_summary_and_fold_their_depth():
+    from fastapi.testclient import TestClient
+
+    from paper import render
+    from tests.test_core import _sign_in
+    from web.app import app
+
+    eid = _edition()
+    p = db.one("SELECT payload FROM editions WHERE id=%s", (eid,))["payload"]
+    p["front"][0].update(summary="The dollar rose 1.2% to a 21-month high on 10 Dec as AI stocks fell.",
+                         takeaway="A stronger dollar weighs on gold and on emerging-market stocks.",
+                         also=[{"thread_id": 7, "line": "Gold fell 2.1% to $3,668."}, {"thread_id": 8, "line": " "}])
+    db.execute("UPDATE editions SET payload=%s WHERE id=%s", (json.dumps(p), eid))
+    try:
+        m = render.model(render.load(eid))
+        lead, old = m["front"][0], m["sections"][0]["stories"][0]
+        assert lead["summary"].startswith("The dollar") and lead["dek"] == "Why read"
+        assert [a["line"] for a in lead["also"]] == ["Gold fell 2.1% to $3,668."]       # blank lines dropped
+        assert old["summary"] == "s" and old["dek"] == ""          # a paper from before summaries still reads
+        assert m["stories_n"] == 3 and m["minutes"] >= 3
+        mail = render.email_html(m)
+        assert "21-month high" in mail and "Read more" in mail and "Gold fell" in mail
+        with TestClient(app) as client:
+            _sign_in(client)
+            html = client.get(f"/paper/{eid}").text
+        quick, more = html.split('<details class="more">', 1)
+        assert "21-month high" in quick and "A stronger dollar" in quick and "Gold fell" in quick
+        assert "First paragraph." in more and "Because." in more and "Ask about this story" in more
+    finally:
+        db.execute("DELETE FROM reads WHERE edition_id=%s", (eid,))
+        db.execute("DELETE FROM editions WHERE id=%s", (eid,))
+
+
+def test_stories_that_are_one_move_are_written_as_one():
+    from paper import desks, rank
+
+    def vec(*hot):
+        v = [0.0] * 1024
+        for i, w in hot:
+            v[i] = w
+        return "[" + ",".join(str(x) for x in v) + "]"
+    rows = [("Nvidia limits chip diversion", vec((0, 1.0))), ("Nvidia chips scarce in China", vec((0, 1.0), (1, 0.3))),
+            ("Congress probes Nvidia", vec((0, 1.0), (2, 0.35))), ("France cuts its budget", vec((5, 1.0))),
+            ("Nvidia faces inquiries", vec((0, 1.0), (1, 0.3), (2, 0.35)))]
+    ids = [db.one("""INSERT INTO threads (title, section, summary, status, embedding)
+                     VALUES (%s, 'tech', 'x', 'active', %s::vector) RETURNING id""", r)["id"] for r in rows]
+    try:
+        ranked = [{"id": i, "title": t, "score": 9 - n} for n, (i, (t, _)) in enumerate(zip(ids, rows))]
+        g = rank.group(ranked, max_facets=2)
+        assert [r["id"] for r in g] == [ids[0], ids[3], ids[4]]          # best first; cap leaves the fourth Nvidia alone
+        assert [f["id"] for f in g[0]["facets"]] == [ids[1], ids[2]] and g[1]["facets"] == []
+        by = {r["id"]: r for r in g}
+        out = desks.fold([{"thread_id": ids[0], "also": [{"thread_id": ids[1], "line": "Black-market price up 20%."},
+                                                         {"thread_id": ids[3], "line": "France cut €4bn."}]},
+                          {"thread_id": ids[3], "also": [{"thread_id": ids[1], "line": "stray"}]}], by)
+        assert [a["line"] for a in out[0]["also"]] == ["Black-market price up 20%.", "Congress probes Nvidia"]
+        assert out[1]["also"] == []                                    # unrelated items never ride along
+    finally:
+        db.execute("DELETE FROM threads WHERE id = ANY(%s)", (ids,))

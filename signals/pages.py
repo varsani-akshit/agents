@@ -177,6 +177,26 @@ def facts(spec: dict) -> dict:
     return out
 
 
+def relations() -> list[dict]:
+    """How markets are moving together now: every correlation chart and
+    heatmap on the standing pages, reduced to its numbers. No model; it feeds
+    the editor's Connections so a link can rest on a measured co-movement."""
+    out = []
+    for p in PAGES:
+        for c in p["charts"]:
+            if c["req"].get("type") != "heatmap" and c["req"].get("transform") != "corr":
+                continue
+            try:
+                spec = custom.build(c["req"], f"rel-{p['slug']}-{c['id']}")
+                out.append({"title": spec.get("title") or c["req"].get("title"), "facts": facts(spec)})
+                if c["req"].get("type") == "heatmap":       # the last quarter beside the year: what changed
+                    recent = custom.build({**c["req"], "period": "3m"}, f"rel-{p['slug']}-{c['id']}-3m")
+                    out.append({"title": f"{out[-1]['title']} (last 3 months)", "facts": facts(recent)})
+            except Exception as exc:  # noqa: BLE001 - one missing series never blocks the rest
+                log.info("relations: %s skipped: %s", c["id"], exc)
+    return out
+
+
 def page(slug: str) -> dict | None:
     """A page with every chart built. A chart that cannot be drawn says why."""
     p = BY_SLUG.get(slug)

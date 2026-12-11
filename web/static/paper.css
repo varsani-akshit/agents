@@ -235,3 +235,25 @@
 .vz-box img { width: 100%; height: auto; border-radius: var(--r); }
 .vz-x { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; min-height: 0; padding: 0; border-radius: 50%; border: 1px solid var(--border);
   background: var(--surface); display: grid; place-items: center; z-index: 2; }
+
+/* ── the quick read: summary, visual, takeaway; depth under Read more ── */
+.summary { font: 400 17px/1.6 var(--sans); color: #1E293B; margin: 0 0 12px; }
+.story.lead .summary { font-size: 18px; }
+.takeaway { display: flex; gap: 10px; align-items: baseline; margin: 12px 0 0; font: 500 15px/1.5 var(--sans); color: var(--t1); }
+.takeaway span { flex: none; font: 600 11px/1.2 var(--sans); letter-spacing: .04em; text-transform: uppercase; color: var(--atext);
+  padding: 4px 7px; background: var(--atint); border-radius: var(--r-sm); }
+.also { list-style: none; margin: 12px 0 0; padding: 0; border-top: 1px solid var(--line); }
+.also li { position: relative; padding: 8px 0 8px 16px; border-bottom: 1px solid var(--line); font: 400 14.5px/1.5 var(--sans); color: #334155; }
+.also li::before { content: ""; position: absolute; left: 2px; top: 16px; width: 6px; height: 6px; background: var(--t3); border-radius: 1px; }
+.more { margin-top: 12px; }
+.more > summary { list-style: none; display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 12px; cursor: pointer;
+  border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); font: 500 13px/1 var(--sans); color: var(--t2); user-select: none; }
+.more > summary::-webkit-details-marker { display: none; }
+.more > summary:hover { border-color: var(--t3); color: var(--t1); }
+.more > summary::after { content: ""; width: 7px; height: 7px; margin-left: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  transform: translateY(-2px) rotate(45deg); transition: transform .15s; }
+.more[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
+.more .shut, .more[open] .open { display: none; }
+.more[open] .shut { display: inline; }
+.more[open] > summary { margin-bottom: 14px; }
+.more .thread { font: 400 12.5px/1.4 var(--sans); color: var(--t3); margin: 12px 0 0; }

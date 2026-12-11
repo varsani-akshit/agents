@@ -85,9 +85,6 @@
 - name: MarketWatch — top stories
   url: https://feeds.content.dowjones.io/public/rss/mw_topstories
   tier: 2
-- name: Yahoo Finance
-  url: https://finance.yahoo.com/news/rssindex
-  tier: 2
 - name: Federal Reserve coverage (proxy)
   url: https://news.google.com/rss/search?q=%22Federal+Reserve%22+OR+%22FOMC%22+OR+%22Powell%22+when:7d&hl=en-US&gl=US&ceid=US:en
   tier: 2
@@ -163,9 +160,6 @@
   tier: 2
 - name: BBC — business
   url: https://feeds.bbci.co.uk/news/business/rss.xml
-  tier: 2
-- name: Guardian — business
-  url: https://www.theguardian.com/uk/business/rss
   tier: 2
 - name: Nikkei Asia
   url: https://asia.nikkei.com/rss/feed/nar
@@ -243,9 +237,6 @@
 - name: The Hindu — national
   url: https://www.thehindu.com/news/national/feeder/default.rss
   tier: 2
-- name: Indian Express — India
-  url: https://indianexpress.com/section/india/feed/
-  tier: 2
 - name: Politico — US politics
   url: https://rss.politico.com/politics-news.xml
   tier: 2
@@ -307,3 +298,83 @@
   url: https://news.google.com/rss/search?q=%22artificial+intelligence%22+OR+semiconductor+OR+%22quantum+computing%22+OR+fusion+breakthrough+when:2d&hl=en-US&gl=US&ceid=US:en
   tier: 2
   proxy: true
+
+# Added 2026-12-11 to broaden coverage; each checked live from the server that day.
+- name: Bloomberg — markets
+  url: https://feeds.bloomberg.com/markets/news.rss
+  tier: 2
+- name: Bloomberg — economics
+  url: https://feeds.bloomberg.com/economics/news.rss
+  tier: 2
+- name: Bloomberg — politics
+  url: https://feeds.bloomberg.com/politics/news.rss
+  tier: 2
+- name: Bloomberg — technology
+  url: https://feeds.bloomberg.com/technology/news.rss
+  tier: 2
+- name: Financial Times — markets
+  url: https://www.ft.com/markets?format=rss
+  tier: 2
+- name: Financial Times — companies
+  url: https://www.ft.com/companies?format=rss
+  tier: 2
+- name: The Economist — finance and economics
+  url: https://www.economist.com/finance-and-economics/rss.xml
+  tier: 2
+- name: The Economist — business
+  url: https://www.economist.com/business/rss.xml
+  tier: 2
+- name: The Economist — international
+  url: https://www.economist.com/international/rss.xml
+  tier: 2
+- name: The Economist — Asia
+  url: https://www.economist.com/asia/rss.xml
+  tier: 2
+- name: New York Times — business
+  url: https://rss.nytimes.com/services/xml/rss/nyt/Business.xml
+  tier: 2
+- name: New York Times — economy
+  url: https://rss.nytimes.com/services/xml/rss/nyt/Economy.xml
+  tier: 2
+- name: New York Times — world
+  url: https://rss.nytimes.com/services/xml/rss/nyt/World.xml
+  tier: 2
+- name: Axios
+  url: https://api.axios.com/feed/
+  tier: 2
+- name: Semafor
+  url: https://www.semafor.com/rss.xml
+  tier: 2
+- name: Fortune
+  url: https://fortune.com/feed/
+  tier: 2
+- name: Straits Times — business
+  url: https://www.straitstimes.com/news/business/rss.xml
+  tier: 2
+- name: Business Line — markets (IN)
+  url: https://www.thehindubusinessline.com/markets/feeder/default.rss
+  tier: 2
+- name: Business Line — economy (IN)
+  url: https://www.thehindubusinessline.com/economy/feeder/default.rss
+  tier: 2
+- name: Economic Times — industry (IN)
+  url: https://economictimes.indiatimes.com/industry/rssfeeds/13352306.cms
+  tier: 2
+- name: ABC — business news (AU)
+  url: https://www.abc.net.au/news/feed/104217374/rss.xml
+  tier: 2
+- name: Foreign Policy
+  url: https://foreignpolicy.com/feed/
+  tier: 2
+- name: BIS — central bank speeches
+  url: https://www.bis.org/doclist/cbspeeches.rss
+  tier: 1
+- name: OilPrice
+  url: https://oilprice.com/rss/main
+  tier: 3
+- name: Seeking Alpha — market currents
+  url: https://seekingalpha.com/market_currents.xml
+  tier: 3
+- name: TechCrunch
+  url: https://techcrunch.com/feed/
+  tier: 3

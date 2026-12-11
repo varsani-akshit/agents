@@ -64,8 +64,22 @@ def _story(s: dict, titles: dict) -> dict:
         "visuals": s.get("visuals") or ([s["chart_key"]] if s.get("chart_key") else []),
         "anchor": f"s{tid}" if tid else "s-" + re.sub(r"\W+", "-", (s.get("headline") or "")[:30].lower()),
         "story_title": titles.get(str(tid)) or titles.get(tid),
-        "minutes": max(1, round(len((s.get("body") or "").split()) / 230)),
+        "minutes": max(1, round(_depth_words(s) / 230)),
+        # Papers written before summaries existed lead with the standfirst.
+        "summary": s.get("summary") or s.get("standfirst") or "",
+        "dek": s.get("standfirst") if s.get("summary") else "",
+        "also": [a for a in s.get("also") or [] if (a.get("line") or "").strip()],
     }
+
+
+def _depth_words(s: dict) -> int:
+    return sum(len((s.get(k) or "").split()) for k in ("body", "why_it_matters", "markets", "connects", "what_next"))
+
+
+def _quick_words(s: dict) -> int:
+    """What the reader reads without opening anything."""
+    return len(f'{s.get("headline", "")} {s.get("summary") or s.get("standfirst") or ""} {s.get("takeaway") or ""}'.split()) + sum(
+        len((a.get("line") or "").split()) for a in s.get("also") or [])
 
 
 def model(edition: dict) -> dict:
@@ -81,8 +95,9 @@ def model(edition: dict) -> dict:
                      "stories": [_story(x, titles) for x in s.get("stories", [])],
                      "briefs": s.get("briefs", [])})
     front = [_story(x, titles) for x in p.get("front", [])]
-    words = sum(len((x.get("body") or "").split()) for x in front) + sum(
-        len((x.get("body") or "").split()) for s in secs for x in s["stories"])
+    every = front + [x for s in secs for x in s["stories"]]
+    quick = sum(_quick_words(x) for x in every) + sum(len((b.get("line") or "").split()) for s in secs for b in s["briefs"])
+    full = sum(_depth_words(x) for x in every)
     bp = p.get("big_picture") or None
     if bp:
         bp = {**bp, "body_html": _md(bp.get("body"))}
@@ -126,7 +141,9 @@ def model(edition: dict) -> dict:
         "visuals": p.get("visuals") or {},
         "close": [{**c, "path": spark_path(c.get("spark") or [])} for c in p.get("close") or []],
         "close_note": p.get("close_note") or "",
-        "minutes": max(5, round(words / 230)),
+        "minutes": max(3, round(quick / 230)),
+        "minutes_full": max(5, round((quick + full) / 230)),
+        "stories_n": len(every) + sum(len(x.get("also") or []) for x in every),
         "usd": edition.get("usd"),
         "errors": (p.get("meta") or {}).get("errors") or [],
         "regions": {REGION_NAMES[c]: ids for c, ids in (p.get("regions") or {}).items() if c in REGION_NAMES},
@@ -189,20 +206,17 @@ def _email_story(s: dict, lead: bool = False, m: dict | None = None) -> str:
     out = [f'<h2 style="margin:0 0 8px;font:700 {size}px/1.2 {_SERIF};color:{INK}">'
            f'<a href="{SITE}/paper#{s["anchor"]}" style="color:{INK};text-decoration:none">'
            f'{html.escape(s.get("headline") or "")}</a></h2>']
-    if s.get("standfirst"):
-        out.append(f'<p style="margin:0 0 14px;font:italic 18px/1.45 {_SERIF};color:{MUTED}">'
-                   f'{html.escape(s["standfirst"])}</p>')
+    if s.get("summary"):
+        out.append(f'<p style="margin:0 0 14px;font:17px/1.55 {_SANS};color:{INK}">{html.escape(s["summary"])}</p>')
     if m and s.get("visuals"):
-        out.append(_p(s.get("body_first") or ""))
-        out.extend(_email_visual(k, m, s["anchor"]) for k in s["visuals"][:2])
-        out.append(_p(s.get("body_rest") or ""))
-    else:
-        out.append(_p(s["body_html"]))
-    for label, key in (("Why it matters", "why_it_matters"), ("For markets", "markets"), ("The connection", "connects"),
-                       ("What next", "what_next")):
-        if s.get(key):
-            out.append(f'<p style="margin:0 0 10px;font:15px/1.55 {_SANS};color:{INK}">'
-                       f'<strong>{label}.</strong> {html.escape(s[key])}</p>')
+        out.extend(_email_visual(k, m, s["anchor"]) for k in s["visuals"][:1])
+    if s.get("takeaway"):
+        out.append(f'<p style="margin:0 0 10px;font:15px/1.5 {_SANS};color:{INK}">'
+                   f'<strong>For markets.</strong> {html.escape(s["takeaway"])}</p>')
+    for a in s.get("also") or []:
+        out.append(f'<p style="margin:0 0 6px;font:14px/1.5 {_SANS};color:{MUTED}">· {html.escape(a["line"])}</p>')
+    out.append(f'<p style="margin:8px 0 0;font:14px/1.4 {_SANS}"><a href="{SITE}/paper#{s["anchor"]}" '
+               f'style="color:{MUTED}">Read more · {s.get("minutes", 1)} min</a></p>')
     return "".join(out)
 
 
@@ -233,8 +247,10 @@ def email_html(m: dict) -> str:
             parts.append(f'<h3 style="margin:0 0 6px;font:700 20px/1.3 {_SERIF}">'
                          f'<a href="{SITE}/paper#{s["anchor"]}" style="color:{INK};text-decoration:none">'
                          f'{html.escape(s.get("headline") or "")}</a></h3>'
-                         f'<p style="margin:0 0 16px;font:16px/1.5 {_SERIF};color:{MUTED}">'
-                         f'{html.escape(s.get("standfirst") or "")}</p>')
+                         f'<p style="margin:0 0 8px;font:16px/1.5 {_SERIF};color:{INK}">'
+                         f'{html.escape(s.get("summary") or "")}</p>'
+                         + (f'<p style="margin:0 0 16px;font:14px/1.5 {_SANS};color:{MUTED}"><strong>For markets.</strong> '
+                            f'{html.escape(s["takeaway"])}</p>' if s.get("takeaway") else ""))
         for b in sec["briefs"]:
             parts.append(f'<p style="margin:0 0 8px;font:15px/1.5 {_SANS};color:{INK}">· {html.escape(b.get("line") or "")}</p>')
     for c in m["columns"]:

@@ -53,6 +53,12 @@ _STORY = {
         "thread_id": {"type": "integer"},
         "headline": {"type": "string", "description": "the development as a finding, under 14 words"},
         "standfirst": {"type": "string", "description": "one sentence that tells the reader why to read on"},
+        "summary": {"type": "string", "description": "the story in 2-3 sentences, under 60 words: what happened with the key number and date, and why it matters. The reader who stops here must still have the news"},
+        "takeaway": {"type": "string", "description": "one sentence under 25 words: what it means for markets or business, which way and through what channel"},
+        "also": {"type": "array", "description": "other stories in the list that are facets of this same move, folded in here instead of written separately: one line each, under 25 words, with the number", "items": {
+            "type": "object",
+            "properties": {"thread_id": {"type": "integer"}, "line": {"type": "string"}},
+            "required": ["thread_id", "line"]}},
         "body": {"type": "string", "description": "markdown, the piece itself: what happened, the facts and numbers with dates, the context from the story so far"},
         "why_it_matters": {"type": "string", "description": "2-3 sentences: the mechanism, and who and what it reaches"},
         "connects": {"type": "string", "description": "1-2 sentences linking it to other stories or to the past weeks, only where the link is real; empty otherwise"},
@@ -60,7 +66,7 @@ _STORY = {
         "what_next": {"type": "string", "description": "1-2 sentences: what to watch and the paths it could take"},
         "chart": _CHART,
     },
-    "required": ["thread_id", "headline", "standfirst", "body", "why_it_matters", "markets", "what_next"],
+    "required": ["thread_id", "headline", "summary", "takeaway", "standfirst", "body", "why_it_matters", "markets", "what_next"],
 }
 
 
@@ -85,7 +91,26 @@ def material(t: dict, since: datetime, docs: int = 6) -> dict:
                     for e in reversed(threads.timeline(t["id"], 16)) if e["happened"] <= since][-6:],
         "sources": [{"title": s["title"], "summary": s["summary"], "source": s["source"],
                      "url": s["url"], "at": f"{s['at']:%d %b %H:%M}"} for s in srcs],
+        # Other stories that are this same move: written into this piece as
+        # `also` lines, never as pieces of their own.
+        "fold_in": [{"thread_id": f["id"], "story": f["title"], "latest": (f.get("summary") or "")[:500],
+                     "since_last_paper": [e["line"] for e in reversed(threads.timeline(f["id"], 4))
+                                          if e["happened"] > since]}
+                    for f in t.get("facets") or []],
     }
+
+
+def fold(stories: list[dict], by_thread: dict[int, dict]) -> list[dict]:
+    """Keep only `also` lines for the stories grouped under each piece, and
+    add a plain line for any the writer left out, so nothing grouped is lost."""
+    for st in stories:
+        lead = by_thread.get(st.get("thread_id")) or {}
+        facets = {f["id"]: f for f in lead.get("facets") or []}
+        kept = [a for a in st.get("also") or [] if a.get("thread_id") in facets and (a.get("line") or "").strip()]
+        have = {a["thread_id"] for a in kept}
+        kept += [{"thread_id": fid, "line": f["title"]} for fid, f in facets.items() if fid not in have]
+        st["also"] = kept
+    return stories
 
 
 # ────────────────────────────────── research ────────────────────────────────
@@ -146,7 +171,7 @@ def column(front: list[dict]) -> dict | None:
 
 # ─────────────────────────────────── desks ──────────────────────────────────
 def desk(section: str, stories: list[dict], briefs: list[dict], since: datetime,
-         context: dict) -> dict:
+         context: dict, front: list[str] | None = None) -> dict:
     """One section, written by DeepSeek. Returns {stories, briefs}."""
     title = sections.title(section)
     extra = ""
@@ -170,14 +195,34 @@ world still matters.
 # Stories for one-line briefs
 {json.dumps([{"thread_id": b["id"], "story": b["title"], "latest": b.get("summary", "")[:400]} for b in briefs], ensure_ascii=False, default=str)}
 
+# Already on today's front page (do not write these again)
+{json.dumps(front or [], ensure_ascii=False)}
+
 # The living files on the countries these touch
 {files}{extra}
 
 Chart requests may name: {context.get('chart_catalogue', '')}
 
-Write each full story at 180-320 words of body. A story whose news is thin gets
-a shorter piece, not padding. Write the briefs as one sentence each, under 35
-words, leading with what happened."""
+The reader wants the most news in the least time. Every story leads with its
+summary (2-3 sentences) and takeaway (one line): most mornings that is all he
+reads. The body, why it matters, what next and the connection sit under "Read
+more" for when he wants depth: write them in full, as a complete piece that
+explains, with every fact the material supports. Only the summary is short.
+
+Some stories come with `fold_in`: other stories that are the same move (the
+dollar rising, gold falling with it, an index dropping). Write the piece about
+the move and its cause, and give each fold_in story one `also` line with its
+number. Their facts also belong in the full body, each with its own paragraph
+where it adds something: folding a story in must never lose its news. `also`
+holds only those; leave it empty otherwise. A story that repeats
+a front-page story is not written: if it adds a fact, make it a one-line brief.
+
+Write each body at 180 words or more, with no upper limit: as long as the news
+and the material genuinely support, longer when it folds other stories in. The
+facts and numbers with dates, then the context and the mechanism. A thin story
+gets a shorter piece, not padding. Write every story you are given that has real news; do not
+drop one to save space. Write the briefs as
+one sentence each, under 30 words, leading with what happened."""
     schema = {
         "type": "object",
         "properties": {
@@ -191,7 +236,7 @@ words, leading with what happened."""
     }
     payload, spec = router.complete_json(
         "desk", system=f"You are the {title} desk of a personal morning newspaper.\n\n{VOICE}",
-        user=user, schema=schema, purpose=f"paper.desk.{section}", max_tokens=9000)
+        user=user, schema=schema, purpose=f"paper.desk.{section}", max_tokens=20000)
     payload["model"] = spec
     return payload
 
@@ -209,15 +254,21 @@ the United States, Australia and India, but the world matters.
 You write four things only you can write, because only you see everything:
 
 1. THE FRONT PAGE — the three to five stories that matter most today, in full
-   (400-650 words each). For each: what happened, precisely; why it matters,
+   (400 words of body or more each, as long as the story deserves, under a 2-3 sentence summary and a one-line
+   takeaway that carry the news on their own; the full piece sits under Read
+   more). A front story's `fold_in` stories are the same move: give each one
+   `also` line with its number, and cover their facts in the body. For each: what happened, precisely; why it matters,
    by mechanism; what it means for markets and business; what it connects to across the paper and the past weeks; and
    what could follow, as paths not predictions. Use the research notes for
    facts and context the feeds missed.
 
 2. CONNECTIONS — links across today's stories and the past weeks that an
    ordinary reader would miss. Candidate pairs have been screened as plausible;
-   keep only links you can argue from the evidence, and state the evidence. Two
-   strong links beat six weak ones. None is a valid answer.
+   keep every link you can argue from the evidence, and state the evidence.
+   Look widely: across sections, countries and asset classes, and in the
+   measured relationships between markets (a correlation that has flipped or
+   broken down is news). Most days have four to eight real links; a weak one
+   is still worse than none.
 
 3. FUTURES — the forecast ledger. Open forecasts come with the signposts the
    news has hit since yesterday: revise their odds where the evidence moved
@@ -324,6 +375,9 @@ Signposts hit: {json.dumps(signposts, ensure_ascii=False, default=str)[:6000]}
 # Measured markets
 {json.dumps(context.get('slim', {}), default=str)[:6000]}
 
+# Measured relationships between markets (rolling correlations, now and earlier)
+{json.dumps(context.get('relations', []), ensure_ascii=False, default=str)[:6000]}
+
 # Calendar, the coming days
 {json.dumps(calendar, ensure_ascii=False, default=str)[:5000]}
 
@@ -347,7 +401,7 @@ Chart requests may name: {context.get('chart_catalogue', '')}"""
 
 
 # ───────────────────────────── connection screening ─────────────────────────
-def screen_links(ranked: list[dict], top: int = 24, keep: int = 10) -> list[dict]:
+def screen_links(ranked: list[dict], top: int = 40, keep: int = 18) -> list[dict]:
     """Pairs among the top stories that System 1 finds plausibly linked.
 
     Pairs are proposed by code — different sections, related by vector
