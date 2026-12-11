@@ -31,7 +31,9 @@ _MAXMEM = 128 * _R * _N * 2
 
 # /s/ is the share-link surface: a recipient has no account, and the token in
 # the URL is the credential. Everything else stays behind the session gate.
-PUBLIC_PATHS = ("/login", "/logout", "/healthz", "/static", "/s")
+# /api/paper/contribution carries its own bearer token (see web/app.py): it is
+# called by a scheduled task, not a signed-in browser.
+PUBLIC_PATHS = ("/login", "/logout", "/healthz", "/static", "/s", "/api/paper/contribution")
 
 
 def _derive(password: str, salt: str) -> str:

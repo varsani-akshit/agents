@@ -689,12 +689,36 @@ def test_share_links_are_dead_while_sharing_is_off(monkeypatch):
     db.execute("DELETE FROM brief_shares WHERE token=%s", (token,))
 
 
-def test_portfolio_is_owner_only():
-    """Holdings stay admin-only even if reader accounts come back."""
+def test_stock_pages_are_retired_by_default():
+    """Dec 2026: the paper replaced the trade advisor. Its pages answer with
+    the paper, for the owner too, until MIA_STOCKS=1."""
     from fastapi.testclient import TestClient
 
     from web import auth
     from web.app import app
+
+    auth.create_user(TEST_USER, TEST_PASS)
+    auth.set_admin(TEST_USER, True)
+    with TestClient(app) as client:
+        _sign_in(client)
+        for path in ("/portfolio", "/ideas", "/simulations", "/markets", "/charts", "/brokers/kite/login"):
+            r = client.get(path, follow_redirects=False)
+            assert r.status_code == 303 and r.headers["location"] == "/", path
+        assert client.get("/api/chart/stock/AAPL").status_code == 410
+        home = client.get("/").text
+        assert 'href="/portfolio"' not in home and "Past papers" in home
+        assert client.get("/papers").status_code == 200
+
+
+def test_portfolio_is_owner_only(monkeypatch):
+    """Holdings stay admin-only even if reader accounts come back."""
+    from fastapi.testclient import TestClient
+
+    import web.app as W
+    from web import auth
+    from web.app import app
+
+    monkeypatch.setattr(W, "STOCKS_ON", True)
 
     auth.create_user(TEST_USER, TEST_PASS)
     auth.set_admin(TEST_USER, False)
@@ -703,26 +727,29 @@ def test_portfolio_is_owner_only():
         for path in ("/portfolio", "/brokers/kite/login", "/ideas", "/simulations"):
             r = client.get(path, follow_redirects=False)
             assert r.status_code == 303 and r.headers["location"] == "/", path
-        # A reader's home is the brief; the owner's is Today.
+        # Home is the paper; the owner reaches the trading view explicitly.
         assert "Today — Alfred" not in client.get("/").text
         auth.set_admin(TEST_USER, True)
         assert client.get("/portfolio").status_code == 200
         for path in ("/", "/simulations", "/ideas"):
             r = client.get(path)
             assert r.status_code == 200, path
-        assert "Today — Alfred" in client.get("/").text
+        assert "Today — Alfred" in client.get("/?view=today").text
         assert "Runs" in client.get("/simulations").text
         assert "How a simulation runs" in client.get("/simulations/method").text
     auth.set_admin(TEST_USER, False)
 
 
-def test_kite_callback_rejects_a_foreign_state():
+def test_kite_callback_rejects_a_foreign_state(monkeypatch):
     """A callback link carrying someone else's request token must not connect
     their account in place of the owner's."""
     from fastapi.testclient import TestClient
 
+    import web.app as W
     from web import auth
     from web.app import app
+
+    monkeypatch.setattr(W, "STOCKS_ON", True)
 
     auth.create_user(TEST_USER, TEST_PASS)
     auth.set_admin(TEST_USER, True)

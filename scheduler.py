@@ -2,7 +2,7 @@
 
   every 30 min   full tick: ingest -> embed -> classify -> stats -> triggers
   offset 15 min  prices-only tick (free), so triggers still see fresh prices
-  twice daily    deep brief at 09:05 and 21:05 UTC (7pm and 7am Melbourne)
+  06:30 Melbourne  the morning paper (paper/edition.py), ready by 07:30
   daily 02:00    FRED refresh + daily price refresh
   daily 03:00    graph hygiene, retention, spend report
 
@@ -95,28 +95,38 @@ def job_tick(harvest_news: bool = True) -> dict:
 
             _stage("watchman", _watchman)
 
-            # Librarian: organised corpus.
+            # Gate: System 1 judges every new article before any model reads
+            # it — keep or drop, section, the reader's regions.
+            def _gate():
+                from paper import gate
+
+                detail["gate"] = gate.run()
+                return detail["gate"]
+
+            _stage("gate", _gate)
+
+            # Librarian: organised corpus — only what the gate kept.
             def _librarian():
                 from brain import classify
                 from memory import store
 
-                detail["embedded"] = store.embed_documents(limit=120)
-                detail["classified"] = classify.run(batch=20, max_batches=3, workers=3)
+                detail["embedded"] = store.embed_documents(limit=160)
+                detail["classified"] = classify.run(batch=20, max_batches=4, workers=3)
                 return {"embedded": detail["embedded"],
                         "classified": detail["classified"]}
 
             _stage("librarian", _librarian)
 
-            # Clerk: which new articles are about the reader's own names.
-            # Decision-1, one call per article for every name at once; costs
-            # cents a day and feeds "Your money" and the Today page.
-            def _clerk():
-                from brain import news_match
+            # Threads: articles join the stories they belong to; System 1
+            # decides which story, and whether the article adds news.
+            def _threads():
+                from paper import threads
 
-                detail["news_match"] = news_match.run()
-                return detail["news_match"]
+                detail["threads"] = threads.run()
+                detail["threads"]["summaries"] = threads.refresh_summaries()
+                return detail["threads"]
 
-            _stage("clerk", _clerk)
+            _stage("threads", _threads)
 
         # Quant: the measured state of the world. No model, no cost.
         pack = {}
@@ -144,16 +154,11 @@ def job_tick(harvest_news: bool = True) -> dict:
                 p.set_output([{k: str(v) for k, v in ev.items()} for ev in fired])
             detail["triggers_fired"] = len(fired)
             triggers.suppress_stale(hours=6)
-            sent = []
-            for ev in triggers.pending_critical():
-                with observe.stage(f"alert:{ev.get('rule')}", kind="generic",
-                                   input={k: str(v) for k, v in ev.items()}) as p:
-                    message = alert_mod.write(ev)
-                    out.alert(message)
-                    p.set_output({"message": message})
-                sent.append(ev["id"])
-            triggers.mark_notified(sent)
-            detail["alerts_sent"] = len(sent)
+            # Price-threshold alerts no longer email: the paper reports moves,
+            # and only the urgent bar (phase 4) interrupts the reader. The
+            # events are still recorded for the desks to read.
+            sent: list = []
+            detail["alerts_sent"] = 0
             return {"fired": detail["triggers_fired"], "alerts": len(sent)}
 
         if pack:
@@ -188,6 +193,23 @@ def job_digest() -> dict:
         raise RuntimeError(f"digest produced no output: {result.get('error')}")
     out.digest(result)
     return {k: v for k, v in result.items() if k != "body"}
+
+
+def job_edition() -> dict:
+    """The morning paper: 06:30 Melbourne, ready by 07:30."""
+    from paper import edition
+
+    result = edition.run()
+    if not result.get("ok"):
+        raise RuntimeError(f"edition failed: {result.get('error')}")
+    # The data pages' written read, once a day, after the paper is out.
+    try:
+        from signals import pages
+
+        result["pages"] = pages.refresh_all()
+    except Exception:  # noqa: BLE001 - the paper is what matters here
+        log.exception("data pages read failed")
+    return {k: v for k, v in result.items() if k != "payload"}
 
 
 def job_daily_data() -> dict:
@@ -312,6 +334,14 @@ def job_maintenance() -> dict:
     from memory import graph as kg
 
     detail["doc_links"] = kg.rebuild_links(days=7)
+    from brain import judge
+    from paper import threads
+
+    detail["threads"] = threads.tidy()
+    try:
+        detail["judge_audit"] = judge.audit()
+    except Exception as exc:  # noqa: BLE001 - the audit is a measurement, not a duty
+        detail["judge_audit"] = {"error": str(exc)[:200]}
     detail["budget"] = client.budget_status()
     b = detail["budget"]
     out.info(
@@ -402,16 +432,18 @@ def job_story() -> dict:
 # sees fresh crypto bars; daily at 01:30 UTC, after the US close and before
 # the night's retest.
 DATA_JOBS = (
-    ("data_hourly", job_data_hourly, dict(minute=5)),
     ("data_daily", job_data_daily, dict(hour=1, minute=30)),
-    # After each two-hourly retest (:20, about fifteen minutes long).
-    ("story", job_story, dict(hour="*/2", minute=50)),
-    # Every five minutes, every day: markets that are closed are skipped
-    # inside the beat, crypto never closes.
-    ("watch", job_watch, dict(minute="*/5")),
-    # Sunday 21:00 UTC = Monday 08:00 in Melbourne (07:00 in winter).
-    ("weekly", job_weekly, dict(day_of_week="sun", hour=21, minute=0)),
 )
+
+# Switched off with the move to the newspaper (Dec 2026), kept so they can be
+# revived: the trade advisor (ADVISOR_JOBS), portfolio pulls, the hourly
+# company/crypto feeds, the story reads, the five-minute watch and the weekly
+# review. Their tables keep their last data.
+RETIRED_JOBS = ("advise_in", "advise_asx", "advise_us", "advise_crypto", "retest",
+                "portfolio", "data_hourly", "story", "watch", "weekly", "digest")
+
+# 06:30 in Melbourne whatever the season; APScheduler handles daylight saving.
+EDITION_CRON = dict(hour=6, minute=30, timezone="Australia/Melbourne")
 
 
 # ─────────────────────────────────── runner ─────────────────────────────────
@@ -432,20 +464,15 @@ def build_scheduler() -> BlockingScheduler:
         IntervalTrigger(minutes=30, start_date=datetime.now(timezone.utc) + timedelta(minutes=15)),
         id="tick_prices",
     )
-    # 21:05 UTC / 09:05 UTC: morning and evening briefs in Melbourne, each
-    # covering the 12 hours since the other.
     sched.add_job(
-        lambda: _guard("digest", job_digest),
-        CronTrigger(hour="9,21", minute=5),
-        id="digest",
+        lambda: _guard("edition", job_edition),
+        CronTrigger(**EDITION_CRON),
+        id="edition",
+        # A run that misses its slot by up to 40 minutes (a restart) still
+        # runs; later than that the paper would land after it is read.
+        misfire_grace_time=40 * 60,
     )
-    sched.add_job(
-        lambda: _guard("portfolio", job_portfolio),
-        IntervalTrigger(minutes=15),
-        id="portfolio",
-        next_run_time=datetime.now(timezone.utc) + timedelta(minutes=1),
-    )
-    for job_id, fn, cron in ADVISOR_JOBS + DATA_JOBS:
+    for job_id, fn, cron in DATA_JOBS:
         sched.add_job(lambda f=fn, i=job_id: _guard(i, f), CronTrigger(**cron), id=job_id)
     sched.add_job(
         lambda: _guard("daily_data", job_daily_data),
@@ -481,13 +508,12 @@ def build_background_scheduler():
         ("tick", job_tick, IntervalTrigger(minutes=30)),
         ("tick_prices", lambda: job_tick(harvest_news=False),
          IntervalTrigger(minutes=30, start_date=datetime.now(timezone.utc) + timedelta(minutes=15))),
-        ("digest", job_digest, CronTrigger(hour="9,21", minute=5)),
-        ("portfolio", job_portfolio, IntervalTrigger(minutes=15)),
+        ("edition", job_edition, CronTrigger(**EDITION_CRON)),
         ("daily_data", job_daily_data, CronTrigger(hour=2, minute=0)),
         ("maintenance", job_maintenance, CronTrigger(hour=3, minute=0)),
     ):
         sched.add_job(lambda f=fn, i=job_id: _guard(i, f), trigger, id=job_id)
-    for job_id, fn, cron in ADVISOR_JOBS + DATA_JOBS:
+    for job_id, fn, cron in DATA_JOBS:
         sched.add_job(lambda f=fn, i=job_id: _guard(i, f), CronTrigger(**cron), id=job_id)
     return sched
 
@@ -516,7 +542,7 @@ def main() -> None:
     signal.signal(signal.SIGINT, shutdown)
     signal.signal(signal.SIGTERM, shutdown)
 
-    out.info("MIA scheduler starting — tick/15m, digest/6h, data/daily, maintenance/daily")
+    out.info("Alfred scheduler starting — tick/30m, edition 06:30 Melbourne, data/daily, maintenance/daily")
     sched.start()
 
 

@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Past papers · Alfred{% endblock %}
+{% block content %}
+<header class="ph">
+  <div class="eyebrow">Archive</div>
+  <h1>Past papers</h1>
+  <p class="sub">Every morning's paper, newest first. The older briefs are in the <a href="/archive" style="text-decoration:underline">brief archive</a>.</p>
+</header>
+<section class="block">
+  <div class="rows">
+    {% for e in editions %}
+    <a class="row" href="/paper/{{ e.id }}">
+      <span class="row-when">{{ e.edition_date.strftime('%a %-d %b %Y') }}</span>
+      <span class="row-t">{{ e.title }}{% if e.version > 1 %} <span style="color:var(--t3)">· version {{ e.version }}</span>{% endif %}</span>
+      <span class="row-note">{% if is_admin and e.usd is not none %}${{ '%.2f'|format(e.usd) }} · {{ (e.seconds / 60)|round|int }} min{% endif %}</span>
+    </a>
+    {% else %}<p class="empty">No papers yet. The first is written at 06:30 Melbourne time.</p>{% endfor %}
+  </div>
+</section>
+{% endblock %}

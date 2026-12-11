@@ -83,27 +83,25 @@ def available(spec: str) -> bool:
             "gemini": os.getenv("GEMINI_API_KEY"),
             "groq": os.getenv("GROQ_API_KEY"),
             "openai": os.getenv("OPENAI_API_KEY"),
-            "azure": os.getenv("AZURE_FOUNDRY_ENDPOINT") and os.getenv("AZURE_FOUNDRY_API_KEY"),
+            "azure": _azure_ready(spec),
         }.get(provider)
     )
 
 
-def _azure_base() -> tuple[str, dict]:
-    """Azure Foundry's unified v1 route: one endpoint, model = deployment name.
+def _azure_ready(spec: str) -> bool:
+    from brain import azure
 
-    The `api-key` header is the auth that works across every deployment on the
-    resource; the older per-deployment `?api-version=` route rejects the newer
-    model families ("API version not supported"), so it is not used.
-    """
-    ep = os.environ["AZURE_FOUNDRY_ENDPOINT"].rstrip("/")
-    # Accept whichever form the portal shows: the resource endpoint, a
-    # project endpoint (…/api/projects/<name>), or one already ending in
-    # /openai/v1. They all serve the same v1 route.
-    if ep.endswith("/openai/v1"):
-        return ep, {"api-key": os.environ["AZURE_FOUNDRY_API_KEY"]}
-    if "/api/projects/" in ep:
-        ep = ep.split("/api/projects/")[0]
-    return f"{ep}/openai/v1", {"api-key": os.environ["AZURE_FOUNDRY_API_KEY"]}
+    return azure.ready(parse_spec(spec)[1])
+
+
+def _azure_base(model: str) -> tuple[str, dict]:
+    """Azure Foundry's unified v1 route for one deployment (model = deployment
+    name), with that model's own endpoint and key if it has them. See
+    brain/azure.py. The older per-deployment `?api-version=` route rejects the
+    newer model families, so it is not used."""
+    from brain import azure
+
+    return azure.openai_base(model)
 
 
 # ───────────────────────────── schema translation ───────────────────────────
@@ -264,7 +262,7 @@ def _call_azure_json(model, system, user, schema, max_tokens):
     The GPT-5 family rejects both `max_tokens` and non-default temperature, so
     the request uses `max_completion_tokens` and sets no temperature at all.
     """
-    base, headers = _azure_base()
+    base, headers = _azure_base(model)
     body: dict[str, Any] = {
         "model": model,
         "max_completion_tokens": max_tokens,
@@ -277,7 +275,10 @@ def _call_azure_json(model, system, user, schema, max_tokens):
     }
     if model.startswith("gpt-"):
         body["response_format"] = {"type": "json_object"}
-    r = httpx.post(f"{base}/chat/completions", headers=headers, json=body, timeout=300)
+    # A long write (the paper's editor asks for ~20k tokens) outlasts a fixed
+    # five minutes; the read timeout grows with what was asked for.
+    r = httpx.post(f"{base}/chat/completions", headers=headers, json=body,
+                   timeout=httpx.Timeout(max(300, 60 + max_tokens * 0.025), connect=20))
     r.raise_for_status()
     d = r.json()
     u = d.get("usage", {})
@@ -490,7 +491,7 @@ def complete_text(
                 text, itok, otok = _text_openai_compatible(
                     base, os.environ[key], model, system, user, max_tokens)
             elif provider == "azure":
-                base, headers = _azure_base()
+                base, headers = _azure_base(model)
                 r = httpx.post(
                     f"{base}/chat/completions", headers=headers,
                     json={"model": model, "max_completion_tokens": max_tokens,

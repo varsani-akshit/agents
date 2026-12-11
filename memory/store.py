@@ -29,7 +29,9 @@ def embed_documents(limit: int = 200) -> int:
     model = embed.active_model()
     rows = db.query(
         """SELECT id, title, body FROM documents
-           WHERE embedding IS NULL OR embed_model IS DISTINCT FROM %s
+           WHERE (embedding IS NULL OR embed_model IS DISTINCT FROM %s)
+             -- System 1's gate runs first; only what it keeps is worth a vector.
+             AND gate IS TRUE
            ORDER BY published_at DESC NULLS LAST LIMIT %s""",
         (model, limit),
     )

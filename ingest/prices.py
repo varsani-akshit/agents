@@ -207,6 +207,7 @@ _LBMA = {
     "XAG": "https://prices.lbma.org.uk/json/silver.json",
 }
 _SPOT_API = "https://api.gold-api.com/price/{sid}"
+_FUTURES = {"XAU": "GC=F", "XAG": "SI=F"}
 
 
 def fetch_lbma(instruments: list[dict], days: int | None = None) -> int:
@@ -220,7 +221,14 @@ def fetch_lbma(instruments: list[dict], days: int | None = None) -> int:
             with httpx.Client(timeout=60) as client:
                 data = client.get(url).raise_for_status().json()
         except Exception as exc:  # noqa: BLE001
-            log.warning("lbma %s failed: %s", inst["symbol"], exc)
+            # Since Sept 2026 the LBMA site sits behind a Cloudflare check that
+            # refuses servers. Front-month futures close within about 1% of
+            # spot, which beats a daily history that silently stops.
+            fut = _FUTURES.get(str(inst["source_id"]))
+            log.warning("lbma %s failed (%s); using %s daily closes", inst["symbol"], exc, fut)
+            if fut:
+                total += fetch_yfinance([{"symbol": inst["symbol"], "source_id": fut}],
+                                        period="6mo" if days else "max", interval="1d")
             continue
         if days:
             data = data[-days:]

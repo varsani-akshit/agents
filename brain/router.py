@@ -46,12 +46,17 @@ def _roles() -> dict[str, list[str]]:
         "search": ["gemini:gemini-flash-latest", "gemini:gemini-flash-lite-latest"],
         # Interpretation: Analysts, Marshal, sub-researchers.
         "deep": ["gemini:gemini-pro-latest", deepseek, mini, "gemini:gemini-flash-latest"],
+        # System 2 for System 1's questions: escalations when Decision-1 is
+        # unsure, the whole set when it is down, and the daily audit.
+        "judge": [mini, "gemini:gemini-flash-lite-latest", "gemini:gemini-flash-latest"],
+        # Desk analysis and drafting for the paper: strong, cheap reasoning.
+        "desk": [deepseek, "gemini:gemini-pro-latest", mini],
         # The two single-writer moments. See PREMIUM_SITES.
         "premium": [gpt55, "gemini:gemini-pro-latest"],
     }
 
 
-PREMIUM_SITES = {"editor", "research_synthesis"}
+PREMIUM_SITES = {"editor", "research_synthesis", "paper_editor", "chat_deep", "map_analysis"}
 
 
 def chain_for(role: str, *, premium_site: str | None = None) -> list[str]:

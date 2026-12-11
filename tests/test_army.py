@@ -124,7 +124,7 @@ def test_share_script_loads_outside_title():
     auth.is_public = lambda path: True
     try:
         c = TestClient(W.app)
-        html = c.get("/").text
+        html = c.get("/brief").text   # the brief, not the paper, carries Share
     finally:
         auth.is_public = orig
     import re
@@ -353,8 +353,9 @@ def test_the_reader_is_addressed_by_their_full_name():
                          display_name="Cassian Rivers-Okonkwo")
         c = _client_as("fullname_x")
 
-        home = c.get("/").text
+        home = c.get("/brief").text
         assert '<div class="name">Cassian Rivers-Okonkwo</div>' in home
+        assert '<div class="name">Cassian Rivers-Okonkwo</div>' in c.get("/").text
         assert 'data-name="Cassian Rivers-Okonkwo"' in home
         assert "fullname_x" not in home, "username shown where the name belongs"
 

@@ -20,43 +20,38 @@ log = logging.getLogger("mia.classify")
 
 URGENCY = ["Critical", "High", "Medium", "Low"]
 
-SYSTEM = """You triage financial news for a macro research system focused on gold,
-silver, fiat currencies, sovereign debt, central bank policy, and crypto.
+SYSTEM = """You triage news for a personal daily newspaper on world affairs,
+geopolitics, politics, economics, money and debt, markets, companies,
+technology, science and natural events. Every item has already passed a
+relevance gate.
 
 For each item assign:
 
-urgency — how much this should interrupt a serious macro investor right now:
-  Critical: a market-moving official action or shock with direct implications for
-    metals, the dollar, sovereign debt, or crypto. Rate decisions, emergency
-    actions, intervention, default/restructuring, major geopolitical rupture,
-    debt-ceiling resolution, large surprise data.
-  High: material policy signal or a significant move//development that changes the
-    picture but is not a shock. Official speeches with new content, notable
-    positioning shifts, meaningful data.
-  Medium: relevant context, incremental commentary, sector news.
-  Low: noise, promotional content, routine recaps, price-summary churn,
-    listicles, anything with no informational content.
+urgency — how much this should interrupt a well-informed reader right now:
+  Critical: a shock that changes the world or markets today. War breaking out,
+    a sovereign default, an emergency central bank move, a pandemic declaration,
+    a government falling, a catastrophic disaster, a market crash.
+  High: a material development that changes the picture: rate decisions,
+    elections, major policy or legal rulings, big earnings surprises, important
+    data, significant breakthroughs.
+  Medium: relevant context and incremental developments.
+  Low: little new information.
 
-Be strict. Most items are Medium or Low. Reserve Critical for genuine events —
-in a normal day there are none. A headline that merely reports a price level is
-Low. Price-forecast and "analyst says" pieces are Low unless they contain new
-information.
+Be strict. Most items are Medium. Reserve Critical for genuine shocks; in a
+normal day there are none.
 
-entities — canonical names of institutions, people, assets, policies, countries
-  actually central to the item. Use standard forms: "Federal Reserve" not "Fed",
-  "US Treasury", "European Central Bank", "Gold", "Silver", "Bitcoin",
-  "US Treasury Bonds". Empty list if none. Max 6.
+entities — canonical names of the institutions, people, companies, countries,
+  assets and policies central to the item. Standard forms: "Federal Reserve"
+  not "Fed", "Reserve Bank of Australia", "United States", "Gold". Max 6.
 
-themes — from this fixed set only, those that genuinely apply:
-  monetary_policy, fiscal_policy, debasement, inflation, real_rates,
-  sovereign_debt, central_bank_gold, industrial_demand, geopolitics,
-  crypto_adoption, liquidity, banking_stress, trade_policy, market_structure
-  Note: `central_bank_gold` means gold specifically — official-sector gold
-  buying, selling, or repatriation. A central bank holding government bonds is
-  `sovereign_debt` or `monetary_policy`, not `central_bank_gold`.
+themes — from this set only, those that genuinely apply:
+  monetary_policy, fiscal_policy, sovereign_debt, inflation, growth, credit,
+  banking_stress, currencies, trade_policy, geopolitics, conflict, elections,
+  internal_order, earnings, legal_regulatory, capital_flows, technology, ai,
+  energy, commodities, climate, disaster, health, crypto, markets
 
-summary — one factual sentence, max 25 words, stating what happened. No
-  speculation, no adjectives, no "this could mean".
+summary — one factual sentence, max 30 words, stating what happened. No
+  speculation, no adjectives.
 
 Return only the JSON object."""
 
@@ -120,7 +115,7 @@ def prefilter() -> int:
 def pending(limit: int = 40) -> list[dict]:
     return db.query(
         """SELECT id, title, left(body, 600) AS body, source, source_tier
-           FROM documents WHERE classified_at IS NULL
+           FROM documents WHERE classified_at IS NULL AND gate IS TRUE
            ORDER BY source_tier, published_at DESC NULLS LAST LIMIT %s""",
         (limit,),
     )
@@ -180,7 +175,10 @@ def run(batch: int = 20, max_batches: int = 8, workers: int = 3) -> dict:
     so a scheduled run degrades gracefully instead of failing the whole tick.
     """
     spent_start = client.spend_total()
-    filtered = prefilter()
+    # System 1's gate (paper/gate.py) replaced the keyword prefilter, which
+    # dropped anything outside metals and money — politics, technology, the
+    # planet — exactly what the newspaper now covers.
+    filtered = 0
 
     docs = pending(batch * max_batches)
     if not docs:

@@ -11,6 +11,8 @@ def test_ask_posts_the_systemone_shape_and_records_spend(monkeypatch):
 
     monkeypatch.setenv("AZURE_FOUNDRY_ENDPOINT", "https://x.services.ai.azure.com/openai/v1")
     monkeypatch.setenv("AZURE_FOUNDRY_API_KEY", "k")
+    for k in ("AZURE_DECISION_ENDPOINT", "AZURE_DECISION_API_KEY", "AZURE_DEPLOY_DECISION"):
+        monkeypatch.delenv(k, raising=False)
     seen, ledger = {}, []
 
     def fake_post(url, json, headers, timeout):
@@ -24,8 +26,24 @@ def test_ask_posts_the_systemone_shape_and_records_spend(monkeypatch):
     assert out == {"q": {"noul": 0.97, "type": "noul"}}
     # The OpenAI suffix is stripped: System One lives on its own route.
     assert seen["url"] == "https://x.services.ai.azure.com/providers/microsoft/v1/systemone"
-    assert seen["json"]["model"] == "Decision-1" and seen["json"]["state"] == "text"
+    assert seen["json"]["model"] == "Decision-1.1" and seen["json"]["state"] == "text"
     assert ledger and ledger[0][-2] == pytest.approx(1000 * 0.05 / 1e6)
+
+
+def test_each_model_can_have_its_own_endpoint(monkeypatch):
+    from brain import azure, decide
+
+    monkeypatch.setenv("AZURE_FOUNDRY_ENDPOINT", "https://shared.services.ai.azure.com/api/projects/p")
+    monkeypatch.setenv("AZURE_FOUNDRY_API_KEY", "shared")
+    monkeypatch.setenv("AZURE_DECISION_ENDPOINT", "https://east.services.ai.azure.com/providers/microsoft/v1/systemone")
+    monkeypatch.setenv("AZURE_DECISION_API_KEY", "dkey")
+    monkeypatch.setenv("AZURE_DEEPSEEK_ENDPOINT", "https://west.services.ai.azure.com/openai/v1")
+    monkeypatch.setenv("AZURE_DEEPSEEK_API_KEY", "wkey")
+    monkeypatch.delenv("AZURE_DEPLOY_DEEPSEEK", raising=False)
+    assert decide._target() == ("https://east.services.ai.azure.com/providers/microsoft/v1/systemone", "dkey")
+    assert azure.openai_base("DeepSeek-V3.2") == ("https://west.services.ai.azure.com/openai/v1", {"api-key": "wkey"})
+    # A model without its own falls back to the shared resource.
+    assert azure.openai_base("gpt-5.5") == ("https://shared.services.ai.azure.com/openai/v1", {"api-key": "shared"})
 
 
 def test_only_confident_matches_count_and_get_an_impact_read(monkeypatch):
