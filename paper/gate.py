@@ -1,7 +1,7 @@
 """System 1's gate: every new article is judged before any model reads it.
 
-One Decision-1 call per article asks six questions at once: does it matter to
-the paper, is it opinion, which section, and does it concern each of the
+One Decision-1 call per article asks seven questions at once: does it bear on
+business and markets, can it name what it moves, is it opinion, which section, and does it concern each of the
 reader's three priority regions. Articles that fail the gate are never
 embedded, extracted or threaded, which is where most of the corpus's model
 spend used to go.
@@ -18,18 +18,26 @@ from paper import sections
 
 log = logging.getLogger("mia.paper.gate")
 
-KEEP = 0.5          # P(matters) at or above this passes
+KEEP = 0.5          # P(matters) and P(market link) at or above this pass
+MARKET_FLOOR = 0.2  # a source of record is dropped only when surely irrelevant to markets
 WORKERS = 6         # Decision-1 overloads above this, whatever its quota says
 MAX_PER_RUN = 400
 GROUP = 4           # articles per Decision-1 call (6 questions each)
 FRESH_HOURS = 36    # older articles are settled, not judged
 
 MATTERS = judge.yesno(
-    "Would a reader who follows world affairs, geopolitics, politics, economics, "
-    "central banks, financial markets, major companies, technology, science and "
-    "natural events want to know this? Answer no for sport, celebrity, entertainment, "
+    "Does this affect businesses or markets: prices, interest rates, currencies, "
+    "commodities, trade, or the earnings of a company or sector, directly or through "
+    "policy, politics or geopolitics? Answer no for sport, celebrity, entertainment, "
     "lifestyle, local crime, product reviews, shopping deals, horoscopes, promotional "
-    "content, and routine price recaps that report no new information."
+    "content, routine price recaps that report no new information, and weather or "
+    "natural events that do not disrupt supply, output or prices."
+)
+MARKET_LINK = judge.yesno(
+    "Can you name a specific market, price, rate, currency, commodity, company or "
+    "sector this news moves, and the channel through which it moves it? A storm that "
+    "shuts refineries or a drought that cuts a harvest counts; a rainfall warning, a "
+    "heatwave or a temperature record on its own does not."
 )
 OPINION = judge.yesno(
     "Is this mainly opinion, commentary, analysis or a forecast, rather than a report "
@@ -43,6 +51,7 @@ def questions(n: int = 1) -> dict[str, dict]:
     for i in range(1, n + 1):
         about = f"Article {i}" if n > 1 else "this"
         qs[f"a{i}_matters"] = judge.yesno(f"About {about}: {MATTERS['instructions']}")
+        qs[f"a{i}_market"] = judge.yesno(f"About {about}: {MARKET_LINK['instructions']}")
         qs[f"a{i}_opinion"] = judge.yesno(f"About {about}: {OPINION['instructions']}")
         qs[f"a{i}_section"] = judge.choice(
             f"Which section of a newspaper does {about} belong in?", sections.options())
@@ -51,6 +60,15 @@ def questions(n: int = 1) -> dict[str, dict]:
                 f"Does {about} directly concern {name}, or materially affect its economy, "
                 f"politics or people?")
     return qs
+
+
+def keep_verdict(p_matters: float | None, p_market: float | None, tier: int | None) -> bool:
+    """Both questions must pass. No judgement keeps the article (never lose a
+    story to an outage); a source of record passes unless System 1 is sure it
+    moves nothing."""
+    if tier == 1:
+        return p_market is None or p_market >= MARKET_FLOOR
+    return (p_matters is None or p_matters >= KEEP) and (p_market is None or p_market >= KEEP)
 
 
 def _one(doc: dict) -> str:
@@ -72,10 +90,8 @@ def judge_group(docs: list[dict]) -> list[dict]:
     out = []
     for i, doc in enumerate(docs, 1):
         g = lambda k: a.get(f"a{i}_{k}") or {}  # noqa: E731
-        p = g("matters").get("p")
-        keep = p is None or p >= KEEP      # no judgement → keep; never lose a story to an outage
-        if doc.get("source_tier") == 1:
-            keep = True                    # sources of record always pass
+        p, m = g("matters").get("p"), g("market").get("p")
+        keep = keep_verdict(p, m, doc.get("source_tier"))
         regions = [c for c in sections.REGIONS if (g(f"r_{c}").get("p") or 0) >= 0.5]
         section = g("section").get("choice")
         opinion = g("opinion").get("p")

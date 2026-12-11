@@ -135,7 +135,7 @@ def _email_story(s: dict, lead: bool = False) -> str:
         out.append(f'<p style="margin:0 0 14px;font:italic 18px/1.45 {_SERIF};color:{MUTED}">'
                    f'{html.escape(s["standfirst"])}</p>')
     out.append(_p(s["body_html"]))
-    for label, key in (("Why it matters", "why_it_matters"), ("The connection", "connects"),
+    for label, key in (("Why it matters", "why_it_matters"), ("For markets", "markets"), ("The connection", "connects"),
                        ("What next", "what_next")):
         if s.get(key):
             out.append(f'<p style="margin:0 0 10px;font:15px/1.55 {_SANS};color:{INK}">'

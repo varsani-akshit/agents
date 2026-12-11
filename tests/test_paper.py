@@ -325,3 +325,45 @@ def test_memories_explain_themselves_and_link_sources_not_summaries(monkeypatch)
     finally:
         db.execute("DELETE FROM k_insights WHERE id=%s", (iid,))
         db.execute("DELETE FROM documents WHERE id = ANY(%s)", (docs,))
+
+
+def test_the_gate_keeps_only_what_moves_markets(monkeypatch):
+    """A rainfall warning is dropped; a refinery-closing hurricane and a
+    harvest-cutting drought are kept. Mocked Decision answers."""
+    from brain import judge
+    from paper import gate
+
+    assert gate.keep_verdict(0.9, 0.9, 3) and not gate.keep_verdict(0.9, 0.1, 3)
+    assert not gate.keep_verdict(0.2, 0.9, 3)
+    assert gate.keep_verdict(None, None, 3)                    # an outage never loses a story
+    assert gate.keep_verdict(0.1, 0.5, 1) and not gate.keep_verdict(0.9, 0.05, 1)   # sources of record
+
+    titles = ["Heavy rain warning for Melbourne suburbs", "Hurricane shuts Gulf Coast refineries",
+              "Drought cuts India's wheat harvest by a fifth"]
+    docs = [db.one("""INSERT INTO documents (source, url, title, body, fetched_at, content_hash, source_tier)
+                      VALUES ('Pytest Wire', %s, %s, 'body', now(), %s, 3) RETURNING id""",
+                   (f"https://example.test/gate/{i}", t, f"pytest-gate-{i}"))["id"] for i, t in enumerate(titles)]
+    moves = {1: (0.3, 0.05), 2: (0.9, 0.95), 3: (0.85, 0.9)}
+
+    def fake_ask(state, qs, **kw):
+        assert any(k.endswith("_market") for k in qs)
+        out = {}
+        for i, (pm, pk) in moves.items():
+            out[f"a{i}_matters"], out[f"a{i}_market"] = {"p": pm}, {"p": pk}
+            out[f"a{i}_opinion"], out[f"a{i}_section"] = {"p": 0.1}, {"choice": None}
+        return out
+
+    monkeypatch.setattr(judge, "ask", fake_ask)
+    try:
+        rows = [db.one("SELECT * FROM documents WHERE id=%s", (d,)) for d in docs]
+        verdict = {r["id"]: r["keep"] for r in gate.judge_group(rows)}
+        assert verdict == {docs[0]: False, docs[1]: True, docs[2]: True}
+    finally:
+        db.execute("DELETE FROM documents WHERE id = ANY(%s)", (docs,))
+
+
+def test_rank_weights_lead_with_markets_and_drop_what_moves_nothing():
+    from paper import rank
+
+    assert max(rank.WEIGHTS, key=rank.WEIGHTS.get) == "markets"
+    assert abs(sum(rank.WEIGHTS.values()) - 1.0) < 1e-9

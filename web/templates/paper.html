@@ -16,9 +16,10 @@
     <div class="chart-canvas"></div>
   </figure>
   {% endif %}
-  {% if s.why_it_matters or s.connects or s.what_next %}
+  {% if s.why_it_matters or s.markets or s.connects or s.what_next %}
   <dl class="notes">
     {% if s.why_it_matters %}<div><dt>Why it matters</dt><dd>{{ s.why_it_matters }}</dd></div>{% endif %}
+    {% if s.markets %}<div class="mk"><dt>For markets</dt><dd>{{ s.markets }}</dd></div>{% endif %}
     {% if s.connects %}<div><dt>The connection</dt><dd>{{ s.connects }}</dd></div>{% endif %}
     {% if s.what_next %}<div><dt>What next</dt><dd>{{ s.what_next }}</dd></div>{% endif %}
   </dl>

@@ -19,7 +19,7 @@ from brain import judge, observe
 
 log = logging.getLogger("mia.paper.rank")
 
-WEIGHTS = {"magnitude": 0.35, "breadth": 0.15, "markets": 0.2, "lasting": 0.3}
+WEIGHTS = {"markets": 0.35, "magnitude": 0.3, "lasting": 0.25, "breadth": 0.10}
 REGION_BOOST = 0.8         # per priority region touched, capped at two
 MAX_CANDIDATES = 90
 
@@ -84,6 +84,8 @@ def rank(since: datetime, workers: int = 6) -> list[dict]:
     with observe.stage(f"rank({len(cands)})", kind="generic") as sp:
         with ThreadPoolExecutor(max_workers=workers) as pool:
             ranked = list(observe.ctx_map(pool, lambda t: score(t, since), cands))
+        # A story System 1 is sure moves no market is not news for this paper.
+        ranked = [r for r in ranked if r["scores"].get("markets") is None or r["scores"]["markets"] > 1.2]
         ranked.sort(key=lambda r: r["score"], reverse=True)
         sp.set_output([{"id": r["id"], "title": r["title"], "score": r["score"]} for r in ranked[:20]])
     return ranked

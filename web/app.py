@@ -647,6 +647,7 @@ async def paper_ask(request: Request):
         if story:
             context += (f"\nThey are asking about this story:\n# {story.get('headline')}\n"
                         f"{story.get('body')}\nWhy it matters: {story.get('why_it_matters')}\n"
+                        f"For markets: {story.get('markets') or ''}\n"
                         f"What next: {story.get('what_next')}\n")
     question = (f"{context}\nTheir question: {q}\n\nAnswer as the paper's analyst: explain, "
                 f"connect to history and to other stories where it helps, and do not give "
