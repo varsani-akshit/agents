@@ -2,23 +2,61 @@
 {% block title %}{{ p.title if p else "The paper" }} · Alfred{% endblock %}
 {% block head %}<link rel="stylesheet" href="{{ asset('paper.css') }}">{% endblock %}
 
+{% macro viz(key) %}
+{% if key in p.charts %}
+{% set c = p.charts[key] %}
+<figure class="chart viz-chart{{ ' sim' if c.sim }}" data-chart="{{ key }}" data-expand>
+  <figcaption class="chart-head"><div class="t">{{ c.title }}</div>{% if c.subtitle %}<div class="s">{{ c.subtitle }}</div>{% endif %}</figcaption>
+  <div class="chart-canvas"></div>
+  {% if c.sources %}<details class="viz-src"><summary>Sources</summary><ul>{% for u in c.sources|unique %}<li><a href="{{ u }}" target="_blank" rel="noopener">{{ u|truncate(70) }}</a></li>{% endfor %}</ul></details>{% endif %}
+  {% if c.code %}<details class="viz-src"><summary>The code behind this simulation</summary><pre>{{ c.code }}</pre></details>{% endif %}
+</figure>
+{% elif key in p.visuals %}
+{% set v = p.visuals[key] %}
+<figure class="viz viz-{{ v.kind }}" data-viz="{{ key }}">
+  {% if v.title and v.kind != 'number' %}<figcaption class="viz-t">{{ v.title }}</figcaption>{% endif %}
+  {% if v.kind == 'number' %}
+    <div class="viz-k">{{ v.title }}</div>
+    <div class="viz-big">{{ v.value }}</div>
+    {% if v.label %}<div class="viz-lab">{{ v.label }}</div>{% endif %}
+    {% if v.context %}<p class="viz-ctx">{{ v.context }}</p>{% endif %}
+  {% elif v.kind == 'compare' %}
+    {% set top = v['items']|map(attribute='value')|map('abs')|max or 1 %}
+    <div class="viz-bars">
+    {% for it in v['items'] %}
+      <div class="viz-bar"><span class="l">{{ it.label }}</span>
+        <span class="track"><i style="--w: {{ (it.value|abs / top * 100)|round(1) }}%"{% if it.value < 0 %} class="neg"{% endif %}></i></span>
+        <span class="v">{{ '{:,}'.format(it.value|round(2)) if it.value|abs >= 1000 else it.value|round(2) }}{{ it.unit }}</span></div>
+    {% endfor %}
+    </div>
+  {% elif v.kind == 'chain' %}
+    <ol class="chain-steps">{% for st in v.steps %}<li style="--i: {{ loop.index0 }}"><b>{{ st.label }}</b>{% if st.detail %}<span>{{ st.detail }}</span>{% endif %}</li>{% endfor %}</ol>
+  {% elif v.kind == 'timeline' %}
+    <ol class="viz-tl">{% for e in v.events %}<li style="--i: {{ loop.index0 }}"><time>{{ e.when }}</time><span>{{ e.what }}</span></li>{% endfor %}</ol>
+  {% elif v.kind == 'scenarios' %}
+    <div class="viz-scen">{% for r in v.rows %}<div class="sc" style="--i: {{ loop.index0 }}"><div class="h"><b>{{ r.name }}</b>{% if r.odds %}<span class="tag">{{ r.odds }}</span>{% endif %}</div><p>{{ r.what }}</p>{% if r.signpost %}<p class="sp">Watch for: {{ r.signpost }}</p>{% endif %}</div>{% endfor %}</div>
+  {% elif v.kind == 'image' %}
+    <img src="{{ v.src }}" alt="{{ v.alt }}" loading="lazy" data-expand>
+  {% endif %}
+  {% if v.why %}<p class="viz-why">{{ v.why }}</p>{% endif %}
+</figure>
+{% endif %}
+{% endmacro %}
+
 {% macro story(s, lead=false, kicker=none) %}
 <article class="story{{ ' lead' if lead }}" id="{{ s.anchor }}" data-thread="{{ s.thread_id or '' }}" data-headline="{{ s.headline }}">
   {% if kicker %}<div class="kicker">{{ kicker }}</div>{% endif %}
   <h2 class="hed">{{ s.headline }}</h2>
   {% if s.standfirst %}<p class="dek">{{ s.standfirst }}</p>{% endif %}
   <div class="byline"><span>{{ s.minutes }} min</span>{% if s.story_title and s.story_title != s.headline %}<span class="thread">Story: {{ s.story_title }}</span>{% endif %}</div>
-  <div class="copy">{{ s.body_html|safe }}</div>
-  {% if s.chart_key and s.chart_key in p.charts %}
-  {% set c = p.charts[s.chart_key] %}
-  <figure class="chart" data-chart="{{ s.chart_key }}">
-    <figcaption class="chart-head"><div class="t">{{ c.title }}</div>{% if c.subtitle %}<div class="s">{{ c.subtitle }}</div>{% endif %}</figcaption>
-    <div class="chart-canvas"></div>
-  </figure>
-  {% endif %}
+  {% set vs = s.visuals|select('in', p.charts.keys()|list + p.visuals.keys()|list)|list %}
+  <div class="copy">{{ s.body_first|safe }}</div>
+  {% if vs %}{{ viz(vs[0]) }}{% endif %}
+  {% if s.body_rest %}<div class="copy">{{ s.body_rest|safe }}</div>{% endif %}
+  {% if vs|length > 1 %}<div class="viz-more">{% for k in vs[1:] %}{{ viz(k) }}{% endfor %}</div>{% endif %}
   {% if s.why_it_matters or s.markets or s.connects or s.what_next %}
   <dl class="notes">
-    {% if s.why_it_matters %}<div><dt>Why it matters</dt><dd>{{ s.why_it_matters }}</dd></div>{% endif %}
+    {% if s.why_it_matters %}<div class="why"><dt>Why it matters</dt><dd>{{ s.why_it_matters }}</dd></div>{% endif %}
     {% if s.markets %}<div class="mk"><dt>For markets</dt><dd>{{ s.markets }}</dd></div>{% endif %}
     {% if s.connects %}<div><dt>The connection</dt><dd>{{ s.connects }}</dd></div>{% endif %}
     {% if s.what_next %}<div><dt>What next</dt><dd>{{ s.what_next }}</dd></div>{% endif %}
@@ -45,7 +83,7 @@
       {% if is_admin and p.usd is not none %}<span>${{ '%.2f'|format(p.usd) }} to write</span>{% endif %}
       {% if p.versions|length > 1 %}
       <span class="versions">Version
-        {% for v in p.versions %}<a href="/paper/{{ v.id }}" class="{{ 'on' if v.id == p.id }}" title="{{ v.created_at|utc('%H:%M') }} · {{ v.trigger }}">{{ v.version }}</a>{% endfor %}
+        {% for v in p.versions %}<a href="/paper/{{ v.id }}" class="{{ 'on' if v.id == p.id }}" title="{{ v.created_at.strftime('%H:%M') }} UTC · {{ v.trigger }}">{{ v.version }}</a>{% endfor %}
       </span>
       {% endif %}
       <a href="/papers">Past papers</a>
@@ -61,6 +99,7 @@
     {% if p.forecasts %}<a href="#futures">Futures</a>{% endif %}
     {% if p.big_picture %}<a href="#bigpicture">Big picture</a>{% endif %}
     {% if p.watch %}<a href="#watch">Week ahead</a>{% endif %}
+    {% if p.close %}<a href="#close">Markets close</a>{% endif %}
   </nav>
 
   <section class="splash">
@@ -156,6 +195,24 @@
   </section>
   {% endif %}
 
+  {% if p.close %}
+  <section id="close" class="block" data-section="close">
+    <div class="sechead">Markets close</div>
+    <div class="close-grid">
+    {% for c in p.close %}
+      <div class="kpi {{ 'up' if c.day > 0 else 'down' if c.day < 0 }}">
+        <div class="kpi-l">{{ c.name }}</div>
+        <div class="kpi-v">{{ ('%.2f'|format(c.last)) ~ '%' if c.rate else ('{:,.2f}'.format(c.last) if c.last < 1000 else '{:,.0f}'.format(c.last)) }}</div>
+        <div class="kpi-d"><span>{{ '▲' if c.day > 0 else '▼' if c.day < 0 else '·' }} {{ '%+.0f'|format(c.day) if c.rate else '%+.2f'|format(c.day) }}{{ c.unit }}</span><em>{{ '%+.0f'|format(c.month) if c.rate else '%+.1f'|format(c.month) }}{{ c.unit }} 1m</em></div>
+        {% if c.path %}<svg class="spark" viewBox="0 0 120 32" preserveAspectRatio="none" aria-hidden="true"><polyline points="{{ c.path }}"/></svg>{% endif %}
+      </div>
+    {% endfor %}
+    </div>
+    {% if p.close_note %}<p class="close-note">{{ p.close_note }}</p>{% endif %}
+    <p class="close-asof">Closing levels as of {{ p.close[0].asof }}. Day and one-month change; yields in basis points.</p>
+  </section>
+  {% endif %}
+
   <footer class="colophon" data-section="end">
     Alfred explains; it does not advise.
     {% if is_admin and p.errors %}<details><summary>{{ p.errors|length }} production notes</summary><ul>{% for e in p.errors %}<li>{{ e }}</li>{% endfor %}</ul></details>{% endif %}
@@ -166,4 +223,4 @@
 {% endif %}
 {% endblock %}
 
-{% block scripts %}<script src="{{ asset('paper.js') }}" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ asset('paper.js') }}" defer></script><script src="{{ asset('visuals.js') }}" defer></script>{% endblock %}

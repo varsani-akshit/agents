@@ -11,7 +11,7 @@ promoted from the best section stories. The deadline wins.
        desks       one per section (DeepSeek)
        screening   System 1 on candidate connections and forecast signposts
   4 editor     GPT-5.5: front page, Connections, Futures, big picture, watch list
-  5 charts     built from measured data, for the stories that asked
+  5 visuals    planned per story: charts, cards, cited figures, simulations
   6 verify     every figure against the measured data
   7 publish    store, email, then revise the living files
 """
@@ -235,24 +235,21 @@ def run(dry: bool = False, trigger: str = "schedule") -> dict:
             standfirst = ""
             ed = ed or {}
 
-        # ── charts ───────────────────────────────────────────────────────────
-        from signals import storycharts
+        # ── visuals ──────────────────────────────────────────────────────────
+        from paper import visuals
 
-        requests, owners = [], []
-        for s in front_out + [s for o in sections_out.values() for s in o.get("stories", [])]:
-            if s.get("chart") and s["chart"].get("symbols"):
-                requests.append({**s["chart"], "story": s.get("headline")})
-                owners.append(s)
-        charts = {}
+        charts, vis = {}, {"visuals": {}, "close": [], "close_note": ""}
         try:
-            charts = storycharts.build_many(requests, limit=12)
-            by_story = {spec.get("for"): key for key, spec in charts.items()}
-            for s in owners:
-                key = by_story.get((s.get("headline") or "")[:160])
-                if key:
-                    s["chart_key"] = key
+            vis = visuals.build(front_out + [s for o in sections_out.values() for s in o.get("stories", [])],
+                                deadline_s=max(60, min(300, _left(deadline) - 120)))
+            charts = vis["charts"]
         except Exception as exc:  # noqa: BLE001
-            errors.append(f"charts: {exc}")
+            from brain import client
+
+            if isinstance(exc, client.BudgetExceeded):
+                raise
+            log.exception("visuals failed")
+            errors.append(f"visuals: {exc}")
 
         # ── verify ───────────────────────────────────────────────────────────
         audit = _verify(front_out, sections_out, slim, errors)
@@ -277,6 +274,9 @@ def run(dry: bool = False, trigger: str = "schedule") -> dict:
                        + ([house_column] if house_column else []),
             "watch": ed.get("watch") or [],
             "charts": charts,
+            "visuals": vis.get("visuals") or {},
+            "close": vis.get("close") or [],
+            "close_note": vis.get("close_note") or "",
             "thread_titles": thread_titles,
             "regions": {c: [r["id"] for r in ranked if c in (r["regions"] or [])][:20]
                         for c in sections.REGIONS},

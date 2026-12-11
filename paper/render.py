@@ -35,11 +35,33 @@ def load(edition_id: int) -> dict | None:
     return db.one("SELECT * FROM editions WHERE id=%s", (edition_id,))
 
 
+def _split(body_html: str) -> tuple[str, str]:
+    """The first paragraph and the rest: the strongest visual sits between them."""
+    i = body_html.find("</p>")
+    return (body_html[:i + 4], body_html[i + 4:]) if i != -1 else (body_html, "")
+
+
+def spark_path(values: list[float], w: int = 120, h: int = 32) -> str:
+    """An SVG polyline for a sparkline, drawn in the page's own units."""
+    vals = [v for v in values if v is not None]
+    if len(vals) < 2:
+        return ""
+    lo, hi = min(vals), max(vals)
+    span = (hi - lo) or 1.0
+    step = w / (len(vals) - 1)
+    return " ".join(f"{i * step:.1f},{h - 2 - (v - lo) / span * (h - 4):.1f}" for i, v in enumerate(vals))
+
+
 def _story(s: dict, titles: dict) -> dict:
     tid = s.get("thread_id")
+    body_html = _md(s.get("body"))
+    first, rest = _split(body_html)
     return {
         **s,
-        "body_html": _md(s.get("body")),
+        "body_html": body_html,
+        "body_first": first,
+        "body_rest": rest,
+        "visuals": s.get("visuals") or ([s["chart_key"]] if s.get("chart_key") else []),
         "anchor": f"s{tid}" if tid else "s-" + re.sub(r"\W+", "-", (s.get("headline") or "")[:30].lower()),
         "story_title": titles.get(str(tid)) or titles.get(tid),
         "minutes": max(1, round(len((s.get("body") or "").split()) / 230)),
@@ -101,6 +123,9 @@ def model(edition: dict) -> dict:
         "record": futures.get("record") or {},
         "resolved": futures.get("resolved") or [],
         "charts": p.get("charts") or {},
+        "visuals": p.get("visuals") or {},
+        "close": [{**c, "path": spark_path(c.get("spark") or [])} for c in p.get("close") or []],
+        "close_note": p.get("close_note") or "",
         "minutes": max(5, round(words / 230)),
         "usd": edition.get("usd"),
         "errors": (p.get("meta") or {}).get("errors") or [],
@@ -126,7 +151,40 @@ def _kicker(text: str) -> str:
             f'color:{ACCENT};margin:0 0 10px">{html.escape(text)}</div>')
 
 
-def _email_story(s: dict, lead: bool = False) -> str:
+def _email_visual(key: str, m: dict, anchor: str) -> str:
+    """A visual for the email: cards as inline HTML, charts as a link to the site."""
+    box = f'margin:0 0 16px;padding:12px 14px;border:1px solid {RULE};border-radius:6px;font:14px/1.5 {_SANS};color:{INK}'
+    if key in (m.get("charts") or {}):
+        c = m["charts"][key]
+        return (f'<p style="{box}"><strong>{html.escape(c.get("title") or "Chart")}</strong><br>'
+                f'<span style="color:{MUTED}">{html.escape(c.get("subtitle") or "")}</span><br>'
+                f'<a href="{SITE}/paper#{anchor}" style="color:{ACCENT}">See the chart on the site</a></p>')
+    v = (m.get("visuals") or {}).get(key)
+    if not v:
+        return ""
+    e, t = html.escape, f'<strong>{html.escape(v.get("title") or "")}</strong><br>'
+    k = v.get("kind")
+    if k == "number":
+        inner = (f'<span style="color:{MUTED}">{e(v["title"])}</span><br>'
+                 f'<span style="font:700 32px/1.2 {_SANS}">{e(v["value"])}</span><br>{e(v.get("label") or "")}'
+                 + (f'<br><span style="color:{MUTED}">{e(v["context"])}</span>' if v.get("context") else ""))
+    elif k == "compare":
+        inner = t + "<br>".join(f'{e(i["label"])}: <strong>{i["value"]:g}{e(i.get("unit") or "")}</strong>' for i in v["items"])
+    elif k == "chain":
+        inner = t + " → ".join(f'<strong>{e(x["label"])}</strong>' for x in v["steps"])
+    elif k == "timeline":
+        inner = t + "<br>".join(f'<span style="color:{MUTED}">{e(x["when"])}</span> {e(x["what"])}' for x in v["events"])
+    elif k == "scenarios":
+        inner = t + "<br>".join(f'<strong>{e(r["name"])}</strong>{" (" + e(r["odds"]) + ")" if r.get("odds") else ""}: {e(r["what"])}'
+                                for r in v["rows"])
+    elif k == "image":
+        inner = f'<img src="{SITE}{e(v["src"])}" alt="{e(v.get("alt") or "")}" width="600" style="width:100%;height:auto;border-radius:4px">'
+    else:
+        return ""
+    return f'<div style="{box}">{inner}</div>'
+
+
+def _email_story(s: dict, lead: bool = False, m: dict | None = None) -> str:
     size = 30 if lead else 23
     out = [f'<h2 style="margin:0 0 8px;font:700 {size}px/1.2 {_SERIF};color:{INK}">'
            f'<a href="{SITE}/paper#{s["anchor"]}" style="color:{INK};text-decoration:none">'
@@ -134,7 +192,12 @@ def _email_story(s: dict, lead: bool = False) -> str:
     if s.get("standfirst"):
         out.append(f'<p style="margin:0 0 14px;font:italic 18px/1.45 {_SERIF};color:{MUTED}">'
                    f'{html.escape(s["standfirst"])}</p>')
-    out.append(_p(s["body_html"]))
+    if m and s.get("visuals"):
+        out.append(_p(s.get("body_first") or ""))
+        out.extend(_email_visual(k, m, s["anchor"]) for k in s["visuals"][:2])
+        out.append(_p(s.get("body_rest") or ""))
+    else:
+        out.append(_p(s["body_html"]))
     for label, key in (("Why it matters", "why_it_matters"), ("For markets", "markets"), ("The connection", "connects"),
                        ("What next", "what_next")):
         if s.get(key):
@@ -158,7 +221,7 @@ def email_html(m: dict) -> str:
     ]
     for i, s in enumerate(m["front"]):
         parts.append(_kicker("Front page") if i == 0 else rule)
-        parts.append(_email_story(s, lead=i == 0))
+        parts.append(_email_story(s, lead=i == 0, m=m))
     if m["connections"]:
         parts.append(rule + _kicker("Connections"))
         for c in m["connections"]:
@@ -198,6 +261,20 @@ def email_html(m: dict) -> str:
             parts.append(f'<p style="margin:0 0 8px;font:15px/1.5 {_SANS};color:{INK}">'
                          f'<strong>{html.escape(w.get("when") or "")}</strong> — {html.escape(w.get("what") or "")}. '
                          f'<span style="color:{MUTED}">{html.escape(w.get("why") or "")}</span></p>')
+    if m.get("close"):
+        parts.append(rule + _kicker("Markets close"))
+        rows = []
+        for c in m["close"]:
+            level = f"{c['last']:.2f}%" if c["rate"] else f"{c['last']:,.2f}"
+            move = f"{c['day']:+.0f}{c['unit']}" if c["rate"] else f"{c['day']:+.2f}{c['unit']}"
+            colour = "#15803d" if c["day"] > 0 else "#b91c1c" if c["day"] < 0 else MUTED
+            rows.append(f'<tr><td style="padding:5px 0;font:14px/1.4 {_SANS};color:{INK}">{html.escape(c["name"])}</td>'
+                        f'<td style="padding:5px 8px;font:600 14px/1.4 {_SANS};text-align:right">{level}</td>'
+                        f'<td style="padding:5px 0;font:14px/1.4 {_SANS};text-align:right;color:{colour}">{move}</td></tr>')
+        cells = "".join(rows)
+        parts.append(f'<table style="width:100%;border-collapse:collapse;margin:0 0 12px">{cells}</table>')
+        if m.get("close_note"):
+            parts.append(f'<p style="margin:0 0 14px;font:16px/1.55 {_SERIF};color:{INK}">{html.escape(m["close_note"])}</p>')
     if m["briefing"]:
         parts.append(rule + _kicker("Also today"))
         for b in m["briefing"][:20]:
