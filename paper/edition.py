@@ -147,6 +147,8 @@ def run(dry: bool = False, trigger: str = "schedule") -> dict:
         if not ranked:
             rec.set_output({"ok": False, "error": "no stories moved"})
             return {"ok": False, "error": "no stories moved since the last paper"}
+        every_story = ranked
+        ranked = rank.group(ranked)
         lay = rank.layout(ranked)
         front = lay["front"]
 
@@ -165,10 +167,11 @@ def run(dry: bool = False, trigger: str = "schedule") -> dict:
         ex = ThreadPoolExecutor(max_workers=16)
         try:
             f_research = [_submit(ex, desks.research, t, since) for t in front]
-            f_desks = {key: _submit(ex, desks.desk, key, s["stories"], s["briefs"], since, context)
+            on_front = [t["title"] for t in front]
+            f_desks = {key: _submit(ex, desks.desk, key, s["stories"], s["briefs"], since, context, on_front)
                        for key, s in lay["sections"].items()}
             if "markets" not in f_desks:
-                f_desks["markets"] = _submit(ex, desks.desk, "markets", [], [], since, context)
+                f_desks["markets"] = _submit(ex, desks.desk, "markets", [], [], since, context, on_front)
             f_links = _submit(ex, desks.screen_links, ranked)
             f_sign = _submit(ex, forecasts.check_signposts, since)
             f_column = None if has_column else _submit(ex, desks.column, front)
@@ -235,6 +238,12 @@ def run(dry: bool = False, trigger: str = "schedule") -> dict:
             standfirst = ""
             ed = ed or {}
 
+        # Only the grouped stories may sit under a piece, and none are lost.
+        by_thread = {r["id"]: r for r in ranked}
+        desks.fold(front_out, by_thread)
+        for out in sections_out.values():
+            desks.fold(out.get("stories", []), by_thread)
+
         # ── visuals ──────────────────────────────────────────────────────────
         from paper import visuals
 
@@ -255,7 +264,7 @@ def run(dry: bool = False, trigger: str = "schedule") -> dict:
         audit = _verify(front_out, sections_out, slim, errors)
 
         # ── assemble and publish ─────────────────────────────────────────────
-        thread_titles = {r["id"]: r["title"] for r in ranked}
+        thread_titles = {r["id"]: r["title"] for r in every_story}
         payload = {
             "title": title,
             "standfirst": standfirst,
@@ -278,7 +287,7 @@ def run(dry: bool = False, trigger: str = "schedule") -> dict:
             "close": vis.get("close") or [],
             "close_note": vis.get("close_note") or "",
             "thread_titles": thread_titles,
-            "regions": {c: [r["id"] for r in ranked if c in (r["regions"] or [])][:20]
+            "regions": {c: [r["id"] for r in every_story if c in (r["regions"] or [])][:20]
                         for c in sections.REGIONS},
             "meta": {"since": since.isoformat(), "ranked": len(ranked), "errors": errors,
                      "editor": editor_spec, "verifier": audit,

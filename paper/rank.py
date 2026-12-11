@@ -91,8 +91,43 @@ def rank(since: datetime, workers: int = 6) -> list[dict]:
     return ranked
 
 
-def layout(ranked: list[dict], front_n: int = 4, per_section: int = 6,
-           stories_per_section: int = 3, briefing_n: int = 24) -> dict:
+SAME_MOVE = 0.86     # cosine between story embeddings above which two stories are one move
+MAX_FACETS = 4
+
+
+def group(ranked: list[dict], threshold: float = SAME_MOVE, max_facets: int = MAX_FACETS) -> list[dict]:
+    """Fold stories that are the same move into the highest-ranked of them.
+
+    Four stories on Nvidia, or the dollar, gold and the yen all moving on one
+    Fed signal, are one piece with sub-points, not four pieces. Measured on
+    11 Dec 2026: true repeats sat at 0.86-0.92, merely related stories below.
+    A facet must be close to its lead, not just to another facet, so groups do
+    not drift. Each lead carries `facets`; folded stories leave the list."""
+    ids = [r["id"] for r in ranked]
+    if len(ids) < 2:
+        return [{**r, "facets": []} for r in ranked]
+    pairs = db.query(
+        """SELECT a.id AS x, b.id AS y FROM threads a JOIN threads b ON a.id < b.id
+           WHERE a.id = ANY(%s) AND b.id = ANY(%s) AND a.embedding IS NOT NULL AND b.embedding IS NOT NULL
+             AND 1 - (a.embedding <=> b.embedding) >= %s""", (ids, ids, threshold))
+    close: dict[int, set[int]] = {}
+    for p in pairs:
+        close.setdefault(p["x"], set()).add(p["y"])
+        close.setdefault(p["y"], set()).add(p["x"])
+    out, folded = [], set()
+    for r in ranked:                       # best first, so the lead is the strongest
+        if r["id"] in folded:
+            continue
+        facets = [o for o in ranked if o["id"] in close.get(r["id"], ()) and o["id"] not in folded
+                  and o["id"] != r["id"]][:max_facets]
+        folded.update(o["id"] for o in facets)
+        folded.add(r["id"])
+        out.append({**r, "facets": facets})
+    return out
+
+
+def layout(ranked: list[dict], front_n: int = 4, per_section: int = 10,
+           stories_per_section: int = 6, briefing_n: int = 30) -> dict:
     """Front page, sections, and the briefing — deterministic."""
     front, taken = [], set()
     per_sec_front: dict[str, int] = {}

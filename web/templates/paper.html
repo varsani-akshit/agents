@@ -47,22 +47,31 @@
 <article class="story{{ ' lead' if lead }}" id="{{ s.anchor }}" data-thread="{{ s.thread_id or '' }}" data-headline="{{ s.headline }}">
   {% if kicker %}<div class="kicker">{{ kicker }}</div>{% endif %}
   <h2 class="hed">{{ s.headline }}</h2>
-  {% if s.standfirst %}<p class="dek">{{ s.standfirst }}</p>{% endif %}
-  <div class="byline"><span>{{ s.minutes }} min</span>{% if s.story_title and s.story_title != s.headline %}<span class="thread">Story: {{ s.story_title }}</span>{% endif %}</div>
+  {% if s.summary %}<p class="summary">{{ s.summary }}</p>{% endif %}
   {% set vs = s.visuals|select('in', p.charts.keys()|list + p.visuals.keys()|list)|list %}
-  <div class="copy">{{ s.body_first|safe }}</div>
   {% if vs %}{{ viz(vs[0]) }}{% endif %}
-  {% if s.body_rest %}<div class="copy">{{ s.body_rest|safe }}</div>{% endif %}
-  {% if vs|length > 1 %}<div class="viz-more">{% for k in vs[1:] %}{{ viz(k) }}{% endfor %}</div>{% endif %}
-  {% if s.why_it_matters or s.markets or s.connects or s.what_next %}
-  <dl class="notes">
-    {% if s.why_it_matters %}<div class="why"><dt>Why it matters</dt><dd>{{ s.why_it_matters }}</dd></div>{% endif %}
-    {% if s.markets %}<div class="mk"><dt>For markets</dt><dd>{{ s.markets }}</dd></div>{% endif %}
-    {% if s.connects %}<div><dt>The connection</dt><dd>{{ s.connects }}</dd></div>{% endif %}
-    {% if s.what_next %}<div><dt>What next</dt><dd>{{ s.what_next }}</dd></div>{% endif %}
-  </dl>
+  {% if s.takeaway %}<p class="takeaway"><span>For markets</span>{{ s.takeaway }}</p>{% endif %}
+  {% if s.also %}
+  <ul class="also">{% for a in s.also %}<li>{{ a.line }}</li>{% endfor %}</ul>
   {% endif %}
-  <button class="askthis" type="button" data-ask="{{ s.anchor }}">Ask about this story</button>
+  {% if s.body_html or s.why_it_matters or s.what_next %}
+  <details class="more">
+    <summary><span class="open">Read more</span><span class="shut">Show less</span> · {{ s.minutes }} min</summary>
+    {% if s.dek %}<p class="dek">{{ s.dek }}</p>{% endif %}
+    <div class="copy">{{ s.body_html|safe }}</div>
+    {% if vs|length > 1 %}<div class="viz-more">{% for k in vs[1:] %}{{ viz(k) }}{% endfor %}</div>{% endif %}
+    {% if s.why_it_matters or s.markets or s.connects or s.what_next %}
+    <dl class="notes">
+      {% if s.why_it_matters %}<div class="why"><dt>Why it matters</dt><dd>{{ s.why_it_matters }}</dd></div>{% endif %}
+      {% if s.markets %}<div class="mk"><dt>For markets</dt><dd>{{ s.markets }}</dd></div>{% endif %}
+      {% if s.connects %}<div><dt>The connection</dt><dd>{{ s.connects }}</dd></div>{% endif %}
+      {% if s.what_next %}<div><dt>What next</dt><dd>{{ s.what_next }}</dd></div>{% endif %}
+    </dl>
+    {% endif %}
+    {% if s.story_title and s.story_title != s.headline %}<p class="thread">Running story: {{ s.story_title }}</p>{% endif %}
+    <button class="askthis" type="button" data-ask="{{ s.anchor }}">Ask about this story</button>
+  </details>
+  {% endif %}
 </article>
 {% endmacro %}
 
@@ -79,7 +88,7 @@
     <div class="name">Alfred</div>
     <div class="meta">
       <span>{{ p.date.strftime('%A %-d %B %Y') }}</span>
-      <span>{{ p.minutes }} minute read</span>
+      <span title="{{ p.minutes_full }} minutes with every Read more opened">{{ p.stories_n }} stories · {{ p.minutes }} min read</span>
       {% if is_admin and p.usd is not none %}<span>${{ '%.2f'|format(p.usd) }} to write</span>{% endif %}
       {% if p.versions|length > 1 %}
       <span class="versions">Version
