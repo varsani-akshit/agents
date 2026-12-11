@@ -142,6 +142,12 @@ def run(dry: bool = False, trigger: str = "schedule") -> dict:
         caught = catch_up(deadline)
         slim, catalogue = _measured()
         context = {"slim": slim, "chart_catalogue": catalogue}
+        try:
+            from signals import pages
+
+            context["relations"] = pages.relations()
+        except Exception as exc:  # noqa: BLE001 - connections still work from the news alone
+            log.warning("market relations failed: %s", exc)
 
         ranked = rank.rank(since)
         if not ranked:

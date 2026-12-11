@@ -194,3 +194,11 @@ def test_the_data_page_api_serves_alfreds_pages():
         assert pg["title"] == "Rates and the Fed" and pg["charts"] and "read" in pg
         assert client.get("/api/data/page/nope").status_code == 404
         assert client.post("/api/data/page/nope/read").status_code == 404
+
+
+def test_market_relations_feed_the_editor():
+    from signals import pages
+
+    rel = pages.relations()
+    assert rel and all(r["title"] and r["facts"] for r in rel)
+    assert any("last 3 months" in r["title"] for r in rel)

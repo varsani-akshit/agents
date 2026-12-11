@@ -126,8 +126,8 @@ def group(ranked: list[dict], threshold: float = SAME_MOVE, max_facets: int = MA
     return out
 
 
-def layout(ranked: list[dict], front_n: int = 4, per_section: int = 10,
-           stories_per_section: int = 6, briefing_n: int = 30) -> dict:
+def layout(ranked: list[dict], front_n: int = 4, per_section: int = 12,
+           stories_per_section: int = 8, briefing_n: int = 30) -> dict:
     """Front page, sections, and the briefing — deterministic."""
     front, taken = [], set()
     per_sec_front: dict[str, int] = {}
