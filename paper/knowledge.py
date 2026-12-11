@@ -122,7 +122,11 @@ _DRAFT_SYSTEM = (
     "of the people who decide, the risks, trends and causes the reporting establishes, and lasting "
     "features of countries and markets. Types: "
     + "; ".join(f"{k} = {v[1]}" for k, v in TYPES.items())
-    + ". Each memory must stand alone without the story around it. Skip previews, speculation, "
+    + ". Each memory must stand alone without the story around it. Keep only knowledge that bears on "
+    "business and markets: prices, rates, currencies, commodities, earnings, trade, policy, or the "
+    "geopolitics behind them. A natural event belongs only if it moves supply, prices or output "
+    "(a drought cutting a harvest, a storm shutting refineries); local weather, rainfall warnings and "
+    "temperature records do not. Skip previews, speculation, "
     "opinion without consequence and anything the reports do not establish. Cite report ids. "
     "Write nothing if nothing worth remembering was established. Never give buy or sell advice."
 )
@@ -571,9 +575,9 @@ EVIDENCE_REFRESH = 3     # rewrite the evidence line once this many new sources 
 
 def explain_pending(limit: int = 400, batch: int = 10) -> int:
     """Write the reasoning where it is missing, and re-summarise the evidence
-    where enough new sources have arrived. Reads source titles only, at most
-    the newest dozen plus a count per outlet, so the cost is flat however
-    many reports a memory gathers."""
+    where enough new sources have arrived. Reads the newest dozen titles, the
+    opening lines of the newest three, and a count per outlet, so the cost is
+    flat however many reports a memory gathers."""
     from brain import router
 
     rows = db.query(
@@ -586,7 +590,8 @@ def explain_pending(limit: int = 400, batch: int = 10) -> int:
         parts = []
         for r in chunk:
             titles = db.query(
-                """SELECT d.source, d.title, coalesce(d.published_at, d.fetched_at) AS at
+                """SELECT d.source, d.title, coalesce(d.published_at, d.fetched_at) AS at,
+                          left(coalesce(d.body, ''), 300) AS lede
                    FROM k_sources s JOIN documents d ON d.id = s.doc_id WHERE s.insight_id=%s
                    ORDER BY coalesce(d.published_at, d.fetched_at) DESC LIMIT 12""", (r["id"],))
             outlets = db.query(
@@ -596,7 +601,9 @@ def explain_pending(limit: int = 400, batch: int = 10) -> int:
                          + (f"Why it matters: {r['why']}\n" if r["why"] else "")
                          + (f"Current reasoning: {r['reasoning']}\n" if r["reasoning"] else "")
                          + f"{r['n']} sources; by outlet: " + ", ".join(f"{o['source']} ({o['n']})" for o in outlets) + "\n"
-                         + "\n".join(f"- {t['at']:%d %b} · {t['source']}: {t['title']}" for t in titles))
+                         + "\n".join(f"- {t['at']:%d %b} · {t['source']}: {t['title']}"
+                                     + (f"\n  {' '.join(t['lede'].split())}" if i < 3 and t["lede"] else "")
+                                     for i, t in enumerate(titles)))
         try:
             payload, _ = router.complete_json(
                 "desk",
@@ -710,10 +717,120 @@ def refresh(hours: int = 26, limit: int = MAX_STORIES, workers: int = WORKERS) -
 
 
 # ─────────────────────────────── reading ────────────────────────────────────
-def tree(section: str = "", region: str = "", since_days: int = 0, status: str = "",
-         kind: str = "", q: str = "", min_conf: float = 0.0, history: bool = False) -> dict:
-    """The whole map, filtered: domains → topics → memories."""
+# ─────────────────────────────── filters ─────────────────────────────────────
+# One filter language for the map, its search and its API: a list of
+# {"k": field, "op": "is"|"not"|"gte", "v": [values]}. Unknown fields are
+# ignored, so an old link never breaks the page.
+
+COUNTRY = {
+    "US": "United States", "IN": "India", "EU": "European Union", "AU": "Australia", "CN": "China", "JP": "Japan",
+    "GB": "United Kingdom", "RU": "Russia", "CA": "Canada", "FR": "France", "DE": "Germany", "UA": "Ukraine",
+    "IR": "Iran", "IL": "Israel", "KR": "South Korea", "QA": "Qatar", "SA": "Saudi Arabia", "CZ": "Czechia",
+    "TW": "Taiwan", "AE": "UAE", "CD": "DR Congo", "SO": "Somalia", "EG": "Egypt", "NZ": "New Zealand",
+    "BR": "Brazil", "PS": "Palestine", "KP": "North Korea", "SG": "Singapore", "TR": "Türkiye", "OM": "Oman",
+    "VE": "Venezuela", "KW": "Kuwait", "LK": "Sri Lanka", "PK": "Pakistan", "ZA": "South Africa", "BH": "Bahrain",
+    "BE": "Belgium", "HK": "Hong Kong", "ID": "Indonesia", "SD": "Sudan", "KE": "Kenya", "MX": "Mexico",
+    "IT": "Italy", "ES": "Spain", "CH": "Switzerland", "NG": "Nigeria", "AR": "Argentina", "VN": "Vietnam",
+}
+
+STATUS_SQL = {
+    "new": "k.first_seen > now() - interval '26 hours'",
+    "changed": ("(k.first_seen > now() - interval '26 hours' OR k.status_at > now() - interval '26 hours'"
+                " OR (k.confirmations > 1 AND k.last_confirmed > now() - interval '26 hours'))"),
+    "contested": "k.status = 'contested'",
+    "fading": "k.status='live' AND k.last_confirmed < now() - make_interval(days => k.shelf_days) + interval '5 days'",
+}
+EVIDENCE = {"several": 0.6, "confirmed": 0.85}
+
+
+def _filter_sql(filters: list | None) -> tuple[list[str], list]:
     where, params = [], []
+    for f in filters or []:
+        if not isinstance(f, dict):
+            continue
+        k, op, v = f.get("k"), f.get("op") or "is", f.get("v")
+        vals = [str(x) for x in (v if isinstance(v, list) else [v]) if x not in (None, "")]
+        if not vals:
+            continue
+        neg = "NOT " if op == "not" else ""
+        if k in ("kind", "section"):
+            where.append(f"{neg}(k.{k} = ANY(%s))")
+            params.append(vals)
+        elif k == "region":
+            where.append(f"{neg}(k.regions ?| %s)")
+            params.append(vals)
+        elif k == "domain":
+            where.append(f"{neg}(coalesce(t.parent_id, 0) = ANY(%s))")
+            params.append([int(x) for x in vals if x.lstrip('-').isdigit()])
+        elif k == "topic":
+            where.append(f"{neg}(coalesce(k.topic_id, 0) = ANY(%s))")
+            params.append([int(x) for x in vals if x.lstrip('-').isdigit()])
+        elif k == "status":
+            parts = [STATUS_SQL[x] for x in vals if x in STATUS_SQL]
+            if parts:
+                where.append(f"{neg}(" + " OR ".join(f"({p})" for p in parts) + ")")
+        elif k == "evidence":
+            m = max((EVIDENCE.get(x, 0) for x in vals), default=0)
+            if m:
+                where.append("k.confidence >= %s")
+                params.append(m)
+        elif k == "age":
+            try:
+                days = max(1, min(int(vals[0]), 3650))
+            except ValueError:
+                continue
+            where.append("greatest(k.first_seen, k.last_confirmed, coalesce(k.status_at, k.first_seen)) "
+                         "> now() - make_interval(days => %s)")
+            params.append(days)
+    return where, params
+
+
+def fields(filters: list | None = None) -> list[dict]:
+    """The filter menu: every field with its values and live counts."""
+    base = "FROM k_insights k LEFT JOIN k_clusters t ON t.id = k.topic_id WHERE k.status IN ('live','contested')"
+    def counts(sql):
+        return db.query(sql)
+    doms = counts(f"""SELECT coalesce(d.id,0) v, coalesce(d.title,'Emerging') label, count(*) n
+                      FROM k_insights k LEFT JOIN k_clusters t ON t.id=k.topic_id LEFT JOIN k_clusters d ON d.id=t.parent_id
+                      WHERE k.status IN ('live','contested') GROUP BY 1,2 ORDER BY 3 DESC""")
+    tops = counts(f"""SELECT coalesce(t.id,0) v, coalesce(t.title,'Not yet a topic') label, count(*) n {base}
+                      GROUP BY 1,2 ORDER BY 3 DESC LIMIT 200""")
+    kinds = {r["v"]: r["n"] for r in counts(f"SELECT k.kind v, count(*) n {base} GROUP BY 1")}
+    secs = counts(f"SELECT k.section v, count(*) n {base} AND k.section IS NOT NULL GROUP BY 1 ORDER BY 2 DESC")
+    regs = counts(f"""SELECT r v, count(*) n {base.replace('WHERE', ', jsonb_array_elements_text(k.regions) r WHERE')}
+                      GROUP BY 1 ORDER BY 2 DESC LIMIT 40""")
+    stat = {key: db.one(f"SELECT count(*) n {base} AND {sql}")["n"] for key, sql in STATUS_SQL.items()}
+    from paper import sections as sec_mod
+
+    def enum(key, label, group, icon, values):
+        return {"key": key, "label": label, "group": group, "icon": icon, "type": "enum", "values": values}
+    return [
+        enum("domain", "Domain", "Knowledge", "domain",
+             [{"v": str(r["v"]), "label": r["label"], "n": r["n"]} for r in doms]),
+        enum("topic", "Topic", "Knowledge", "topic",
+             [{"v": str(r["v"]), "label": r["label"], "n": r["n"]} for r in tops]),
+        enum("kind", "Memory type", "Knowledge", "kind",
+             [{"v": k, "label": v[0], "n": kinds.get(k, 0)} for k, v in TYPES.items()]),
+        enum("region", "Country", "Where", "region",
+             [{"v": r["v"], "label": COUNTRY.get(r["v"], r["v"]), "n": r["n"]} for r in regs]),
+        enum("section", "Desk", "Where", "section",
+             [{"v": r["v"], "label": sec_mod.title(r["v"]), "n": r["n"]} for r in secs]),
+        enum("status", "Status", "Freshness", "status",
+             [{"v": k, "label": {"new": "New today", "changed": "Changed today", "contested": "Contested",
+                                 "fading": "Fading"}[k], "n": n} for k, n in stat.items()]),
+        enum("age", "Changed within", "Freshness", "age",
+             [{"v": "1", "label": "24 hours"}, {"v": "7", "label": "7 days"}, {"v": "30", "label": "30 days"},
+              {"v": "90", "label": "90 days"}]),
+        enum("evidence", "Evidence", "Freshness", "evidence",
+             [{"v": "several", "label": "Several sources"}, {"v": "confirmed", "label": "Confirmed"}]),
+    ]
+
+
+def tree(section: str = "", region: str = "", since_days: int = 0, status: str = "",
+         kind: str = "", q: str = "", min_conf: float = 0.0, history: bool = False,
+         filters: list | None = None) -> dict:
+    """The whole map, filtered: domains → topics → memories."""
+    where, params = _filter_sql(filters)
     where.append("k.status = ANY(%s)")
     params.append(["live", "contested"] + (["superseded", "retired"] if history else []))
     if section:
@@ -784,8 +901,126 @@ def tree(section: str = "", region: str = "", since_days: int = 0, status: str =
             "types": {k: v[0] for k, v in TYPES.items()}}
 
 
+# ─────────────────────────────── analysis on demand ──────────────────────────
+ANALYSIS_DAYS = 7          # rewrite after a week
+ANALYSIS_NEW_SOURCES = 3   # ... or once this many new sources have arrived
+ANALYSES_PER_DAY = 20      # the reader can open more; only this many are rewritten
+
+_ANALYSIS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "now": {"type": "string", "description": "What is happening: 2-3 sentences, concrete, with numbers and dates"},
+        "why": {"type": "string", "description": "Why: the mechanism, incentives and context behind it, 3-5 sentences"},
+        "markets": {"type": "string", "description": "What it means for markets and business: which prices, rates, currencies, sectors or companies, in which direction and through what channel, 2-4 sentences"},
+        "change": {"type": "string", "description": "What would change this view: the signposts to watch, 1-3 sentences"},
+        "series": {"type": "array", "items": {"type": "string"}, "description": "0-2 instrument symbols from the list whose chart best shows this memory playing out"},
+    },
+    "required": ["now", "why", "markets", "change", "series"],
+}
+
+
+def analysis_stale(k: dict, n_sources: int) -> bool:
+    if not k.get("analysis") or not k.get("analysis_at"):
+        return True
+    age = (datetime.now(timezone.utc) - k["analysis_at"]).days
+    return age >= ANALYSIS_DAYS or n_sources >= (k.get("analysis_n") or 0) + ANALYSIS_NEW_SOURCES
+
+
+def analyse(iid: int, force: bool = False) -> dict:
+    """Write (or reuse) the deep analysis of one memory. Returns
+    {"analysis": {...}, "fresh": bool, "capped": bool}."""
+    from brain import router
+
+    k = db.one("SELECT * FROM k_insights WHERE id=%s", (iid,))
+    if not k:
+        return {}
+    n = db.one("SELECT count(*) n FROM k_sources WHERE insight_id=%s", (iid,))["n"]
+    if not force and not analysis_stale(k, n):
+        return {"analysis": k["analysis"], "fresh": False, "capped": False}
+    today = db.one("SELECT count(*) n FROM k_insights WHERE analysis_at > now() - interval '24 hours'")["n"]
+    if today >= ANALYSES_PER_DAY and not force:
+        return {"analysis": k["analysis"], "fresh": False, "capped": True}
+
+    # Bounded reading: the five newest sources' opening paragraphs.
+    docs = db.query("""SELECT d.source, d.title, coalesce(d.published_at, d.fetched_at) AS at, left(d.body, 900) AS lead
+                       FROM k_sources s JOIN documents d ON d.id=s.doc_id WHERE s.insight_id=%s
+                       ORDER BY coalesce(d.published_at, d.fetched_at) DESC LIMIT 5""", (iid,))
+    links = db.query("""SELECT o.claim FROM k_links l JOIN k_insights o ON o.id = CASE WHEN l.a=%s THEN l.b ELSE l.a END
+                        WHERE (l.a=%s OR l.b=%s) AND o.status IN ('live','contested') ORDER BY l.p DESC LIMIT 6""",
+                     (iid, iid, iid))
+    try:
+        from signals import storycharts
+
+        catalogue = storycharts.instruments()
+    except Exception:  # noqa: BLE001
+        catalogue = []
+    user = (f"Today is {datetime.now(timezone.utc):%d %B %Y}.\n\nMEMORY ({TYPES.get(k['kind'], ('',))[0]}): {k['claim']}\n"
+            + (f"Why it matters: {k['why']}\n" if k["why"] else "")
+            + (f"Reasoning so far: {k['reasoning']}\n" if k["reasoning"] else "")
+            + (f"Evidence: {k['evidence']}\n" if k["evidence"] else "")
+            + "\nSOURCES (newest first, opening paragraphs):\n"
+            + "\n\n".join(f"- {d['at']:%d %b} · {d['source']}: {d['title']}\n  {(d['lead'] or '').strip()}" for d in docs)
+            + ("\n\nCONNECTED MEMORIES:\n" + "\n".join(f"- {l['claim']}" for l in links) if links else "")
+            + ("\n\nINSTRUMENTS you may name for the chart: " + ", ".join(catalogue) if catalogue else ""))
+    try:
+        payload, _ = router.complete_json(
+            "premium", premium_site="map_analysis",
+            system=("You are the senior analyst of a private macro newspaper. Write the analysis behind one "
+                    "piece of knowledge for a reader who follows markets and business. Be specific: numbers, "
+                    "names, dates, channels of transmission. Explain the world, never the sources. "
+                    "No buy or sell advice."),
+            user=user, schema=_ANALYSIS_SCHEMA, purpose="knowledge.analyse", max_tokens=1600)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("analysis of memory %s failed: %s", iid, exc)
+        return {"analysis": k["analysis"], "fresh": False, "capped": False, "error": str(exc)[:200]}
+    series = [s for s in (payload.get("series") or []) if s in catalogue][:2]
+    analysis = {key: (payload.get(key) or "").strip()[:1400] for key in ("now", "why", "markets", "change")}
+    db.execute("UPDATE k_insights SET analysis=%s, analysis_at=now(), analysis_n=%s, series=%s WHERE id=%s",
+               (json.dumps(analysis), n, series or None, iid))
+    return {"analysis": analysis, "fresh": True, "capped": False}
+
+
+def search(q: str, limit: int = 8) -> dict:
+    """Words first (fast, exact), then meaning when words find little."""
+    if len(q) < 2:
+        return {"memories": [], "topics": [], "domains": []}
+    like = f"%{q}%"
+    mems = db.query("""SELECT k.id, k.claim, k.kind, t.title AS topic, coalesce(t.parent_id,0) AS domain_id
+                       FROM k_insights k LEFT JOIN k_clusters t ON t.id=k.topic_id
+                       WHERE k.status IN ('live','contested') AND (k.claim ILIKE %s OR k.why ILIKE %s)
+                       ORDER BY k.confidence DESC LIMIT %s""", (like, like, limit))
+    if len(mems) < 3:
+        try:
+            from memory import embed as emb
+
+            v = emb.embed([q])[0]
+            seen = {m["id"] for m in mems}
+            for r in db.query("""SELECT k.id, k.claim, k.kind, t.title AS topic, coalesce(t.parent_id,0) AS domain_id
+                                 FROM k_insights k LEFT JOIN k_clusters t ON t.id=k.topic_id
+                                 WHERE k.status IN ('live','contested') AND k.embedding IS NOT NULL
+                                 ORDER BY k.embedding <=> %s::vector LIMIT %s""", (_vec(v), limit)):
+                if r["id"] not in seen:
+                    mems.append(r)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("map search by meaning failed: %s", exc)
+    tops = db.query("""SELECT t.id, t.title, coalesce(t.parent_id,0) AS domain_id, array_length(t.members,1) AS n
+                       FROM k_clusters t WHERE t.level=2 AND t.status='live' AND t.title ILIKE %s LIMIT 5""", (like,))
+    doms = db.query("""SELECT id, title FROM k_clusters WHERE level=1 AND status='live' AND title ILIKE %s LIMIT 4""", (like,))
+    return {"memories": mems[:limit], "topics": tops, "domains": doms}
+
+
+def _chart_for(k: dict) -> dict | None:
+    if not k.get("series"):
+        return None
+    from signals import storycharts
+
+    syms = list(k["series"])
+    return storycharts.build({"kind": "price" if len(syms) == 1 else "compare", "symbols": syms, "days": 180},
+                             f"mem_{k['id']}")
+
+
 def insight(iid: int) -> dict:
-    k = db.one("""SELECT k.*, t.title AS topic, d.title AS domain FROM k_insights k
+    k = db.one("""SELECT k.*, t.title AS topic, d.title AS domain, coalesce(d.id, 0) AS domain_id FROM k_insights k
                   LEFT JOIN k_clusters t ON t.id=k.topic_id LEFT JOIN k_clusters d ON d.id=t.parent_id
                   WHERE k.id=%s""", (iid,))
     if not k:
@@ -800,7 +1035,7 @@ def insight(iid: int) -> dict:
         cur = p["id"]
     conflict = db.one("SELECT id, claim, status FROM k_insights WHERE id=%s", (k["contradicts"],)) if k["contradicts"] else None
     links = db.query(
-        """SELECT o.id, o.claim, t.title AS topic, d.title AS domain, l.p FROM k_links l
+        """SELECT o.id, o.claim, t.title AS topic, d.title AS domain, coalesce(d.id, 0) AS domain_id, l.p FROM k_links l
            JOIN k_insights o ON o.id = CASE WHEN l.a=%s THEN l.b ELSE l.a END
            LEFT JOIN k_clusters t ON t.id = o.topic_id LEFT JOIN k_clusters d ON d.id = t.parent_id
            WHERE (l.a=%s OR l.b=%s) AND o.status IN ('live','contested') ORDER BY l.p DESC LIMIT 8""",
@@ -817,6 +1052,10 @@ def insight(iid: int) -> dict:
     return {
         "id": k["id"], "claim": k["claim"], "why": k["why"], "kind": k["kind"],
         "reasoning": k["reasoning"], "evidence": k["evidence"],
+        "topic_id": k["topic_id"] or 0, "domain_id": k["domain_id"],
+        "analysis": k.get("analysis"), "analysis_at": k.get("analysis_at"),
+        "analysis_stale": analysis_stale(k, sum(o["n"] for o in outlets)),
+        "chart": _chart_for(k),
         "source_count": sum(o["n"] for o in outlets),
         "outlets": [{"name": o["source"], "n": o["n"]} for o in outlets[:10]],
         "type": TYPES.get(k["kind"], (k["kind"],))[0], "status": k["status"], "note": k["status_note"],
@@ -826,7 +1065,8 @@ def insight(iid: int) -> dict:
         "shelf_days": k["shelf_days"], "days_left": max(0, left), "replaced_by": k["superseded_by"],
         "history": chain,
         "conflict": {"id": conflict["id"], "claim": conflict["claim"], "status": conflict["status"]} if conflict else None,
-        "links": [{"id": l["id"], "claim": l["claim"], "where": " › ".join(x for x in (l["domain"], l["topic"]) if x)}
+        "links": [{"id": l["id"], "claim": l["claim"], "topic": l["topic"], "domain": l["domain"], "domain_id": l["domain_id"],
+                   "where": " › ".join(x for x in (l["domain"], l["topic"]) if x)}
                   for l in links],
         "sources": [{"title": s["title"], "url": s["url"], "source": s["source"], "when": f"{s['at']:%d %b}"} for s in srcs],
         "stories": [{"id": s["id"], "title": s["title"]} for s in stories],

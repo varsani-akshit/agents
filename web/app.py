@@ -473,12 +473,33 @@ async def memory_map(request: Request):
 
 @app.get("/api/mind")
 async def api_mind(section: str = "", region: str = "", days: int = 0, status: str = "",
-                   kind: str = "", q: str = "", conf: float = 0.0, history: int = 0):
+                   kind: str = "", q: str = "", conf: float = 0.0, history: int = 0, f: str = ""):
     from paper import knowledge
 
+    try:
+        filters = json.loads(f) if f else []
+        filters = filters if isinstance(filters, list) else []
+    except ValueError:
+        filters = []
     out = await asyncio.to_thread(knowledge.tree, section[:200], region[:200], max(0, min(days, 365)),
-                                  status[:20], kind[:80], q.strip()[:80], max(0.0, min(conf, 1.0)), bool(history))
+                                  status[:20], kind[:80], q.strip()[:80], max(0.0, min(conf, 1.0)), bool(history),
+                                  filters[:20])
     return JSONResponse(json.loads(json.dumps(out, default=str)))
+
+
+@app.get("/api/mind/fields")
+async def api_mind_fields():
+    from paper import knowledge
+
+    return JSONResponse(await asyncio.to_thread(knowledge.fields))
+
+
+@app.get("/api/mind/search")
+async def api_mind_search(q: str = ""):
+    """Search across the map: memories, topics and domains, by words."""
+    from paper import knowledge
+
+    return JSONResponse(json.loads(json.dumps(await asyncio.to_thread(knowledge.search, q.strip()[:80]), default=str)))
 
 
 @app.get("/api/mind/insight/{iid}")
@@ -489,6 +510,26 @@ async def api_mind_insight(iid: int):
     if not d:
         return JSONResponse({"error": "not found"}, 404)
     return JSONResponse(json.loads(json.dumps(d, default=str)))
+
+
+@app.post("/api/mind/insight/{iid}/analyse")
+async def api_mind_analyse(iid: int, request: Request):
+    """Write the deep analysis of a memory if it is missing or stale."""
+    from brain import client, spend
+    from paper import knowledge
+
+    owner = auth.username_of(request)
+    try:
+        spend.guard(owner)
+    except spend.OverBudget as over:
+        return JSONResponse({"error": str(over)}, 402)
+    client.AUTONOMOUS = False
+    with spend.charged_to(owner):
+        out = await asyncio.to_thread(knowledge.analyse, iid)
+    if not out:
+        return JSONResponse({"error": "not found"}, 404)
+    k = await asyncio.to_thread(knowledge.insight, iid)
+    return JSONResponse(json.loads(json.dumps({**out, "chart": k.get("chart")}, default=str)))
 
 
 _WRITING: dict = {}

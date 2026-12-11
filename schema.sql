@@ -933,6 +933,12 @@ CREATE TABLE IF NOT EXISTS k_insights (
 ALTER TABLE k_insights ADD COLUMN IF NOT EXISTS reasoning TEXT;
 ALTER TABLE k_insights ADD COLUMN IF NOT EXISTS evidence TEXT;
 ALTER TABLE k_insights ADD COLUMN IF NOT EXISTS evidence_n INT NOT NULL DEFAULT 0;   -- sources when evidence was written
+-- The deep analysis, written when the reader opens a memory and it is missing
+-- or stale; and the market series it touches, charted beside it.
+ALTER TABLE k_insights ADD COLUMN IF NOT EXISTS analysis JSONB;
+ALTER TABLE k_insights ADD COLUMN IF NOT EXISTS analysis_at TIMESTAMPTZ;
+ALTER TABLE k_insights ADD COLUMN IF NOT EXISTS analysis_n INT NOT NULL DEFAULT 0;
+ALTER TABLE k_insights ADD COLUMN IF NOT EXISTS series TEXT[];
 CREATE INDEX IF NOT EXISTS k_insights_status_idx ON k_insights (status, section);
 CREATE INDEX IF NOT EXISTS k_insights_embedding_idx ON k_insights USING hnsw (embedding vector_cosine_ops);
 CREATE TABLE IF NOT EXISTS k_sources (

@@ -116,6 +116,7 @@ body.ask-open .askdock-fab { transform: scale(.9); opacity: 0; pointer-events: n
   border-radius: 14px; box-shadow: var(--shadow-lg); overflow: hidden;
   opacity: 0; transform: translateY(12px) scale(.98); transform-origin: bottom right; transition: opacity .18s, transform .2s ease;
 }
+.askdock[hidden] { display: none; }
 .askdock.open { opacity: 1; transform: none; }
 @media (max-width: 640px) {
   .askdock { inset: auto 0 0 0; width: 100%; height: 88vh; border-radius: 16px 16px 0 0; transform: translateY(100%); }

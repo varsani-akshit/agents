@@ -56,7 +56,7 @@ def _roles() -> dict[str, list[str]]:
     }
 
 
-PREMIUM_SITES = {"editor", "research_synthesis", "paper_editor", "chat_deep"}
+PREMIUM_SITES = {"editor", "research_synthesis", "paper_editor", "chat_deep", "map_analysis"}
 
 
 def chain_for(role: str, *, premium_site: str | None = None) -> list[str]:

@@ -249,10 +249,45 @@ def test_the_knowledge_map_page_and_api():
     with TestClient(app) as client:
         _sign_in(client)
         r = client.get("/map")
-        assert r.status_code == 200 and "What Alfred knows" in r.text and "Structure" in r.text
+        assert r.status_code == 200 and 'id="km-filters"' in r.text and 'id="legend"' in r.text
+        assert "What Alfred knows" not in r.text               # no root node, no explainer clutter
         tree = client.get("/api/mind?status=contested&days=7&kind=data,event&conf=0.5").json()
         assert {"domains", "total", "regions", "types"} <= set(tree)
+        f = json.dumps([{"k": "kind", "op": "not", "v": ["event"]}])
+        narrowed = client.get("/api/mind", params={"f": f}).json()
+        assert all(m["kind"] != "event" for d in narrowed["domains"] for t in d["topics"] for m in t["items"])
+        assert client.get("/api/mind", params={"f": "not json"}).status_code in (200, 400)
+        fields = client.get("/api/mind/fields").json()
+        assert {"domain", "kind", "region", "status"} <= {x["key"] for x in fields}
+        assert all({"key", "label", "group", "values"} <= set(x) for x in fields)
+        assert set(client.get("/api/mind/search?q=fed").json()) >= {"memories", "topics", "domains"}
         assert client.get("/api/mind/insight/999999999").status_code == 404
+
+
+def test_filters_become_sql_and_ignore_unknown_keys():
+    from paper import knowledge
+
+    where, params = knowledge._filter_sql([
+        {"k": "kind", "op": "is", "v": ["event", "data"]},
+        {"k": "region", "op": "not", "v": ["IN"]},
+        {"k": "bogus", "v": ["x"]},                   # unknown key: ignored, never interpolated
+        {"k": "section", "v": []},                    # empty: ignored
+    ])
+    assert len(where) == 2 and where[1].startswith("NOT ")
+    assert params == [["event", "data"], ["IN"]]
+    assert all("bogus" not in w for w in where)
+
+
+def test_analysis_is_cached_until_stale():
+    from paper import knowledge
+
+    now = datetime.now(timezone.utc)
+    assert knowledge.analysis_stale({}, 1)
+    fresh = {"analysis": {"now": "x"}, "analysis_at": now - timedelta(days=1), "analysis_n": 4}
+    assert not knowledge.analysis_stale(fresh, 5)
+    assert knowledge.analysis_stale(fresh, 4 + knowledge.ANALYSIS_NEW_SOURCES)
+    old = dict(fresh, analysis_at=now - timedelta(days=knowledge.ANALYSIS_DAYS))
+    assert knowledge.analysis_stale(old, 4)
 
 
 def test_memories_explain_themselves_and_link_sources_not_summaries(monkeypatch):
@@ -260,7 +295,7 @@ def test_memories_explain_themselves_and_link_sources_not_summaries(monkeypatch)
     from paper import knowledge as k
 
     docs = [db.one("""INSERT INTO documents (source, url, title, body, fetched_at, content_hash)
-                      VALUES ('Pytest Wire', %s, %s, 'long body that must never reach the model', now(), %s)
+                      VALUES ('Pytest Wire', %s, %s, 'Opening line. ' || repeat('padding ', 200) || 'TAIL', now(), %s)
                       RETURNING id""", (f"https://example.test/{i}", f"pytest report {i}", f"pytest-k-{i}"))["id"]
             for i in range(4)]
     iid = db.one("""INSERT INTO k_insights (claim, why, kind, section, status, reasoning, evidence, evidence_n)
@@ -283,7 +318,8 @@ def test_memories_explain_themselves_and_link_sources_not_summaries(monkeypatch)
         row = db.one("SELECT reasoning, evidence, evidence_n FROM k_insights WHERE id=%s", (iid,))
         assert row == {"reasoning": "Because the Fed raised.", "evidence": "Four reports agree.", "evidence_n": 4}
         prompt = next(u for u in seen if f"Memory {iid}" in u)
-        assert "pytest report 3" in prompt and "must never reach" not in prompt   # titles, not bodies
+        assert "pytest report 3" in prompt and "pytest report 0" in prompt
+        assert prompt.count("Opening line.") == 3 and "TAIL" not in prompt   # three ledes, bounded
         d = k.insight(iid)
         assert d["source_count"] == 4 and d["outlets"] == [{"name": "Pytest Wire", "n": 4}]
     finally:

@@ -36,7 +36,7 @@
    the security boundary. #}
 {# Since Dec 2026 Alfred is a newspaper; the trading pages come back with
    MIA_STOCKS=1 (stocks_on). #}
-{% set NAV = [('/', 'paper', 'Today\'s paper'), ('/map', 'map', 'Memory map'), ('/papers', 'papers', 'Past papers'), ('/ask', 'ask', 'Ask')]
+{% set NAV = [('/', 'paper', 'Today\'s paper'), ('/map', 'map', 'Knowledge'), ('/papers', 'papers', 'Past papers'), ('/ask', 'ask', 'Ask')]
              + ([('/?view=today', 'today', 'Trading'), ('/portfolio', 'portfolio', 'Portfolio'),
                  ('/ideas', 'ideas', 'Ideas'), ('/simulations', 'simulations', 'Simulations')]
                 if is_admin and stocks_on else []) %}

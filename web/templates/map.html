@@ -1,71 +1,40 @@
 {% extends "base.html" %}
-{% block title %}What Alfred knows · Alfred{% endblock %}
+{% block title %}Knowledge · Alfred{% endblock %}
 {% block head %}<link rel="stylesheet" href="{{ asset('map.css') }}">{% endblock %}
 {% block content %}
-<div class="km">
-  <header class="km-head">
-    <div>
-      <h1>What Alfred knows</h1>
-      <p class="km-sub" id="km-sub">&nbsp;</p>
+<div class="km" id="km">
+  <header class="ph km-ph">
+    <div class="km-titles">
+      <h1>Knowledge</h1>
+      <span class="ph-meta" id="km-meta"></span>
     </div>
-    <label class="km-search"><input id="f-q" type="search" placeholder="Search what is known…" aria-label="Search"></label>
+    <div id="km-search"></div>
   </header>
-
-  <div class="km-filters" role="group" aria-label="Filters">
-    <div class="f-row">
-      <span class="f-label">Desk</span>
-      <div class="f-chips" id="f-section">
-        {% for key, title in sections %}<button type="button" data-v="{{ key }}">{{ title }}</button>{% endfor %}
-      </div>
-    </div>
-    <div class="f-row">
-      <span class="f-label">Countries</span>
-      <div class="f-chips" id="f-region"></div>
-    </div>
-    <div class="f-row">
-      <span class="f-label">Memory</span>
-      <div class="f-chips" id="f-kind">
-        {% for key, title in types %}<button type="button" data-v="{{ key }}">{{ title }}</button>{% endfor %}
-      </div>
-      <span class="f-gap"></span>
-      <span class="f-label">Changed</span>
-      <div class="f-seg" id="f-days">
-        <button type="button" data-v="0" class="on">Any time</button><button type="button" data-v="1">24 h</button>
-        <button type="button" data-v="7">7 days</button><button type="button" data-v="30">30 days</button>
-      </div>
-    </div>
-    <div class="f-row">
-      <span class="f-label">Show</span>
-      <div class="f-seg" id="f-status">
-        <button type="button" data-v="" class="on">Everything</button><button type="button" data-v="new">New today</button>
-        <button type="button" data-v="changed">Changed today</button><button type="button" data-v="contested">Contested</button><button type="button" data-v="fading">Fading</button>
-      </div>
-      <span class="f-gap"></span>
-      <span class="f-label">Evidence</span>
-      <div class="f-seg" id="f-conf">
-        <button type="button" data-v="0" class="on">Any</button><button type="button" data-v="0.6">Several sources</button>
-        <button type="button" data-v="0.85">Confirmed</button>
-      </div>
-      <span class="f-gap"></span>
-      <label class="f-check"><input type="checkbox" id="f-history"> Include retired memories</label>
-      <button type="button" class="f-clear" id="f-clear">Clear filters</button>
-    </div>
+  <div class="toolbar km-toolbar">
+    <div id="km-filters" class="km-filters"></div>
   </div>
 
   <div class="km-body">
-    <div class="km-stage" id="stage">
-      <div class="km-world" id="world"><svg class="km-edges" id="edges"></svg></div>
-      <div class="km-tools">
-        <button type="button" id="t-fit" title="Fit to screen">Fit</button>
-        <button type="button" id="t-open" title="Open every topic">Open all</button>
-        <button type="button" id="t-close" title="Back to domains">Close all</button>
-        <button type="button" id="t-in" aria-label="Zoom in">+</button>
-        <button type="button" id="t-out" aria-label="Zoom out">−</button>
+    <div class="km-stage" id="stage" tabindex="0" aria-label="Knowledge map. Drag to move, pinch or scroll to zoom.">
+      <div class="km-world" id="world"><svg class="km-edges" id="edges" aria-hidden="true"></svg></div>
+      <div class="km-tools" role="toolbar" aria-label="Map controls">
+        <button type="button" class="iconbtn" id="t-in" aria-label="Zoom in"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button type="button" class="iconbtn" id="t-out" aria-label="Zoom out"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 12h14"/></svg></button>
+        <button type="button" class="iconbtn" id="t-fit" aria-label="Fit to screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-1h-4M4 15v4a1 1 0 0 0 1 1h4M20 15v4a1 1 0 0 1-1 1h-4"/></svg></button>
+        <button type="button" class="iconbtn" id="t-collapse" aria-label="Collapse all"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 20 5-5 5 5M7 4l5 5 5-5"/></svg></button>
       </div>
+      <details class="km-legend" id="legend">
+        <summary>Legend</summary>
+        <div class="km-legend-body" id="legend-body"></div>
+      </details>
       <p class="km-empty" id="empty" hidden>Nothing known matches these filters.</p>
     </div>
-    <aside class="km-panel" id="panel" aria-live="polite"></aside>
+    <aside class="km-drawer" id="drawer" aria-live="polite" hidden>
+      <div class="km-drawer-grip" id="grip"></div>
+      <button type="button" class="iconbtn km-drawer-x" id="drawer-x" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+      <div class="km-drawer-body" id="drawer-body"></div>
+    </aside>
   </div>
 </div>
 {% endblock %}
-{% block scripts %}<script src="{{ asset('map.js') }}" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ asset('filters.js') }}" defer></script><script src="{{ asset('map.js') }}" defer></script>{% endblock %}
