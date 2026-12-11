@@ -1032,7 +1032,7 @@ span.mark.big { width: 40px; height: 40px; }
 /* Badges: soft pills. */
 .badge {
   display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
-  padding: 2px 8px; border-radius: 99px; font: 500 11px/16px var(--sans);
+  padding: 2px 8px; border-radius: var(--r-sm); font: 500 11px/16px var(--sans);
   background: var(--hover); color: var(--t2); font-variant-numeric: tabular-nums;
 }
 .badge-ok { background: var(--atint); color: var(--atext); }
@@ -1229,7 +1229,7 @@ textarea:focus, input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px
 .alert { border: 1px solid var(--border); border-left-width: 3px; border-radius: var(--r-lg); padding: 14px 16px; margin-bottom: 10px; background: var(--surface); }
 .alert:last-child { border-bottom: 1px solid var(--border); }
 .mkt-snap { border-color: var(--line); }
-.chip { border-radius: 99px; border-width: 1px; }
+.chip { border-radius: var(--r); border-width: 1px; }
 .chip.accent { background: var(--atint); border-color: var(--bdash); color: var(--atext); }
 .kvchip { border-radius: var(--r-sm); border-width: 1px; }
 

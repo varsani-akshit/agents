@@ -3,13 +3,14 @@
 {% block head %}<link rel="stylesheet" href="{{ asset('data.css') }}">{% endblock %}
 {% block content %}
 <div class="db" id="db">
-  <header class="ph">
+  <header class="ph db-ph">
     <h1>Data</h1>
     <div class="db-head-actions">
-      <button type="button" class="iconbtn" id="db-menu-btn" aria-label="Dashboard options" aria-haspopup="true">
+      <select id="db-pick" class="db-select db-pick" aria-label="Choose a page"></select>
+      <button type="button" class="iconbtn" id="db-menu-btn" aria-label="Dashboard options" aria-haspopup="true" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
       </button>
-      <button type="button" class="btn btn-accent" id="db-add">
+      <button type="button" class="btn btn-accent" id="db-add" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Add chart
       </button>
     </div>
@@ -18,7 +19,13 @@
     <button type="button" data-act="rename">Rename dashboard</button>
     <button type="button" data-act="delete" class="danger">Delete dashboard</button>
   </div>
-  <nav class="db-tabs" id="db-tabs" aria-label="Dashboards"></nav>
+  <nav class="db-tabs" id="db-tabs" aria-label="Pages"></nav>
+
+  <section class="db-page" id="db-page">
+    <div class="db-title-row"><h2 id="db-title-h"></h2><span class="db-asof" id="db-asof"></span></div>
+    <div class="db-read" id="db-read" hidden></div>
+    <div class="db-kpis" id="db-kpis"></div>
+  </section>
   <div class="db-grid" id="db-grid"></div>
   <p class="db-empty" id="db-empty" hidden>This dashboard is empty. Add a chart to start.</p>
 </div>
@@ -40,9 +47,9 @@
       <input id="db-q" class="db-input" type="search" placeholder="Search gold, 10-year, CPI, a ticker…" autocomplete="off">
       <div class="db-results" id="db-results"></div>
       <div class="db-row">
-        <div><span class="db-label">Show</span><div class="db-seg" id="db-transform"></div></div>
-        <div><span class="db-label">Chart</span><div class="db-seg" id="db-type"></div></div>
-        <div><span class="db-label">Period</span><div class="db-seg" id="db-period"></div></div>
+        <label><span class="db-label">Show</span><select class="db-select" id="db-transform"></select></label>
+        <label><span class="db-label">Chart</span><select class="db-select" id="db-type"></select></label>
+        <label><span class="db-label">Period</span><select class="db-select" id="db-period"></select></label>
       </div>
       <label class="db-label" for="db-title">Title <span class="db-opt">optional</span></label>
       <input id="db-title" class="db-input" type="text" maxlength="90" placeholder="Written for you if left empty">

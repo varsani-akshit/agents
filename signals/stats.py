@@ -70,6 +70,20 @@ def load_daily(symbols: list[str] | None = None, lookback_days: int = 800) -> pd
     )
     if not rows:
         return pd.DataFrame()
+    # A daily feed can stop while the live one keeps going: the LBMA fixes
+    # went behind Cloudflare in Sept 2026 and gold sat at one price for ten
+    # weeks. For each symbol, every day after its last daily bar takes its
+    # close from the intraday prints instead.
+    rows += db.query(
+        """WITH last1d AS (SELECT symbol, max(ts)::date AS d FROM prices
+                            WHERE grain='1d' GROUP BY symbol)
+           SELECT DISTINCT ON (p.symbol, p.ts::date) p.symbol, p.ts::date AS d, p.price
+             FROM prices p LEFT JOIN last1d l ON l.symbol = p.symbol
+            WHERE p.grain <> '1d' AND p.ts >= %s
+              AND (l.d IS NULL OR p.ts::date > l.d)
+            ORDER BY p.symbol, p.ts::date, p.ts DESC""",
+        (max(since, datetime.now(timezone.utc) - timedelta(days=400)),),
+    )
     df = pd.DataFrame(rows)
     wide = df.pivot_table(index="d", columns="symbol", values="price", aggfunc="last")
     wide.index = pd.to_datetime(wide.index)

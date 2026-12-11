@@ -28,7 +28,7 @@
 .sections { position: sticky; top: 0; z-index: 20; display: flex; gap: 4px; overflow-x: auto; margin: 0 -16px; padding: 8px 16px;
   background: rgba(255,255,255,.92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); white-space: nowrap; scrollbar-width: none; }
 .sections::-webkit-scrollbar { display: none; }
-.sections a { height: 28px; display: inline-flex; align-items: center; padding: 0 10px; border-radius: 999px; font: 500 13px/1 var(--sans); color: var(--t2); }
+.sections a { height: 28px; display: inline-flex; align-items: center; padding: 0 10px; border-radius: var(--r); font: 500 13px/1 var(--sans); color: var(--t2); }
 .sections a:hover { background: var(--hover); color: var(--t1); }
 .sections a.on { background: var(--t1); color: #fff; }
 @media (max-width: 1023px) { .sections { top: 52px; } }
@@ -71,16 +71,18 @@
 .copy a { text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 3px; }
 
 /* why it matters / the connection / what next: cards, not ruled notes */
-.notes { margin: 16px 0 4px; display: grid; gap: 8px; }
-@media (min-width: 760px) { .notes { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); } }
-.notes div { background: var(--subtle); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 12px 14px; }
-.notes div:first-child { background: var(--atint); border-color: var(--bdash); }
-.notes dt { font: 600 12px/1.2 var(--sans); color: var(--t1); margin-bottom: 5px; }
-.notes div:first-child dt { color: var(--atext); }
-.notes dd { margin: 0; font: 400 14px/1.55 var(--sans); color: var(--t1); }
+/* The four notes after a story: one quiet panel, labels above, hairlines between. */
+.notes { margin: 18px 0 4px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.notes div { padding: 13px 16px 14px; }
+.notes div + div { border-top: 1px solid var(--line); }
+.notes dt { font: 600 11.5px/1.2 var(--sans); letter-spacing: .04em; text-transform: uppercase; color: var(--t3); margin-bottom: 6px; }
+.notes dd { margin: 0; font: 400 15px/1.65 var(--sans); color: #1E293B; }
+.notes .why { background: var(--atint); border-radius: var(--r-lg) var(--r-lg) 0 0; }
+.notes .why dt { color: var(--atext); }
+.notes .mk dt { color: var(--t1); }
 
 .askthis { margin-top: 12px; display: inline-flex; align-items: center; gap: 6px; height: 30px; min-height: 0; padding: 0 12px;
-  border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font: 500 12.5px/1 var(--sans); color: var(--t2); cursor: pointer; }
+  border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); font: 500 12.5px/1 var(--sans); color: var(--t2); cursor: pointer; }
 .askthis:hover { border-color: var(--t3); color: var(--t1); }
 
 .chart { margin: 16px 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-lg); }
@@ -89,13 +91,13 @@
 .chart .chart-canvas { height: 240px; }
 
 /* bands: connections and the big picture */
-.band { background: var(--subtle); border: 1px solid var(--line); border-radius: var(--r-xl); padding: 18px 16px 12px; }
-.band .cards { display: grid; grid-template-columns: 1fr; gap: 10px; }
-.band .card { padding: 14px; }
-.band .card h3 { font: 600 16px/1.3 var(--sans); margin: 0 0 6px; }
-.band .card .copy { font-size: 14.5px; line-height: 1.6; }
+.pband { background: var(--subtle); border: 1px solid var(--line); border-radius: var(--r-xl); padding: 18px 16px 12px; }
+.pband .cards { display: grid; grid-template-columns: 1fr; gap: 10px; }
+.pband .card { padding: 16px; margin: 0; }
+.pband .card h3 { font: 600 16px/1.3 var(--sans); margin: 0 0 6px; }
+.pband .card .copy { font-size: 14.5px; line-height: 1.6; }
 .evidence { font: 400 13px/1.5 var(--sans); color: var(--t2); margin: 8px 0 0; }
-.band .hed { font-size: 22px; }
+.pband .hed { font-size: 22px; }
 
 .briefs { list-style: none; margin: 8px 0 0; padding: 0; }
 .briefs li { font: 400 14.5px/1.5 var(--sans); padding: 10px 0 10px 16px; border-bottom: 1px solid var(--line); position: relative; }
@@ -128,15 +130,15 @@
   .sections { margin: 0; padding: 10px 0; }
   .hed { font-size: 24px; }
   .copy { font-size: 17px; }
-  .band { padding: 22px 22px 14px; }
-  .band .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pband { padding: 22px 22px 14px; }
+  .pband .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .watch th { width: 140px; }
 }
 
 /* style.css gives .block a card frame and .lead a left rule for other pages;
    the paper's blocks and lead story are plain. */
 .paper .block { background: none; border: 0; border-radius: 0; overflow: visible; margin: 18px 0 0; }
-.paper .band { background: var(--subtle); border: 1px solid var(--line); border-radius: var(--r-xl); }
+.paper .pband { background: var(--subtle); border: 1px solid var(--line); border-radius: var(--r-xl); }
 .paper .story.lead { border-left: 0; padding-left: 0; margin: 0; }
 /* the topbar already says ALFRED on phones */
 @media (max-width: 1023px) { .mast .name { display: none; } }
@@ -204,8 +206,6 @@
 .viz-src ul { margin: 6px 0 0; padding-left: 16px; }
 .viz-src pre { max-height: 260px; overflow: auto; font: 400 11.5px/1.5 var(--code); background: var(--subtle); padding: 10px; border-radius: var(--r); white-space: pre; }
 
-.notes .why { grid-column: 1 / -1; }
-.notes .mk { background: #F8FAFC; border-left: 3px solid var(--t1); }
 
 /* ── markets close ──────────────────────────────────────────────────────── */
 .close-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }

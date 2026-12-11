@@ -117,7 +117,7 @@
   </section>
 
   {% if p.connections %}
-  <section id="connections" class="block band" data-section="connections">
+  <section id="connections" class="block pband" data-section="connections">
     <div class="kicker">Connections</div>
     <p class="intro">Links across today's stories and the past weeks.</p>
     <div class="cards">
@@ -172,7 +172,7 @@
   {% endif %}
 
   {% if p.big_picture %}
-  <section id="bigpicture" class="block band" data-section="bigpicture">
+  <section id="bigpicture" class="block pband" data-section="bigpicture">
     <div class="kicker">The big picture{% if p.big_picture.framework %} · {{ p.big_picture.framework }}{% endif %}</div>
     <h2 class="hed">{{ p.big_picture.title }}</h2>
     <div class="copy">{{ p.big_picture.body_html|safe }}</div>

@@ -537,6 +537,7 @@ async def api_mind_analyse(iid: int, request: Request):
 async def data_page(request: Request):
     """Dashboards the reader builds: any series, any transform, saved."""
     from signals import custom
+    from signals import pages as pages_
 
     owner = auth.username_of(request) or "akshit"
     boards = await asyncio.to_thread(custom.dashboards, owner)
@@ -545,10 +546,45 @@ async def data_page(request: Request):
     templates_ = [{"key": k, "title": v.get("title", k)} for k, v in pack.items()]
     return page(request, "data.html", {
         "active": "data",
-        "data_json": json.dumps({"boards": boards, "catalogue": cat, "templates": templates_,
+        "data_json": json.dumps({"pages": [{"slug": p["slug"], "title": p["title"]} for p in pages_.PAGES],
+                                 "boards": boards, "catalogue": cat, "templates": templates_,
                                  "transforms": list(custom.TRANSFORMS), "types": list(custom.TYPES),
                                  "periods": list(custom.PERIODS)}, default=str),
     })
+
+
+@app.get("/api/data/page/{slug}")
+async def api_data_page(slug: str):
+    """One of Alfred's pages: headline numbers, charts, and today's read if written."""
+    from signals import pages
+
+    built = await asyncio.to_thread(pages.page, slug)
+    if not built:
+        return JSONResponse({"error": "no such page"}, 404)
+    built["read"] = await asyncio.to_thread(pages.cached, slug)
+    return JSONResponse(json.loads(json.dumps(built, default=str)))
+
+
+@app.post("/api/data/page/{slug}/read")
+async def api_data_page_read(slug: str, request: Request):
+    """Write today's read of a page if it has none yet."""
+    from brain import client, spend
+    from signals import pages
+
+    if slug not in pages.BY_SLUG:
+        return JSONResponse({"error": "no such page"}, 404)
+    have = await asyncio.to_thread(pages.cached, slug)
+    if have and have["fresh"]:
+        return JSONResponse(json.loads(json.dumps(have, default=str)))
+    owner = auth.username_of(request)
+    try:
+        spend.guard(owner)
+    except spend.OverBudget as over:
+        return JSONResponse({"error": str(over)}, 402)
+    client.AUTONOMOUS = False
+    with spend.charged_to(owner):
+        out = await asyncio.to_thread(pages.write, slug)
+    return JSONResponse(json.loads(json.dumps(out or have or {"error": "nothing to read"}, default=str)))
 
 
 @app.get("/api/series/catalogue")

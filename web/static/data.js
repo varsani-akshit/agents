@@ -48,18 +48,26 @@
     });
   }
 
-  /* ── state ─────────────────────────────────────────────────────────── */
-  var current = null;
+  /* ── state: one of Alfred's pages, or one of the reader's dashboards ── */
+  var PAGES = D.pages || [];
+  var view = null;                       // {page: slug} or {board: id}
+  var current = null;                    // the board id, when a board is shown
   function board() { return boards.filter(function (b) { return b.id === current; })[0]; }
   function layout() { var b = board(); return (b && b.layout) || []; }
-  function pick(id) {
-    current = id;
+  function show(v) {
+    view = v;
+    current = v.board || null;
     var u = new URL(location.href);
-    u.searchParams.set("b", id);
+    u.searchParams.delete("b"); u.searchParams.delete("p");
+    if (v.board) u.searchParams.set("b", v.board); else u.searchParams.set("p", v.page);
     history.replaceState(null, "", u);
+    $("db-add").hidden = !v.board;
+    $("db-menu-btn").hidden = !v.board;
     renderTabs();
-    renderGrid();
+    if (v.board) renderBoard(); else renderPage(v.page);
+    window.scrollTo(0, 0);
   }
+  function pick(id) { show({ board: id }); }
   function save() {
     var b = board();
     if (!b) return;
@@ -68,27 +76,38 @@
     }).catch(function (e) { console.warn("save failed", e); });
   }
 
-  /* ── tabs ──────────────────────────────────────────────────────────── */
+  /* ── page picker: tabs on a wide screen, a dropdown on a phone ─────── */
+  function key(v) { return v.board ? "b:" + v.board : "p:" + v.page; }
   function renderTabs() {
-    var t = $("db-tabs");
-    t.innerHTML = boards.map(function (b) {
-      return '<button type="button" data-id="' + b.id + '" class="' + (b.id === current ? "on" : "") + '">' + esc(b.name) + "</button>";
-    }).join("") + '<button type="button" class="new" data-new="1">+ New</button>';
+    var on = key(view);
+    $("db-tabs").innerHTML = PAGES.map(function (p) {
+      return '<button type="button" data-k="p:' + p.slug + '" class="' + ("p:" + p.slug === on ? "on" : "") + '">' + esc(p.title) + "</button>";
+    }).join("") + '<span class="db-sep">Yours</span>' + boards.map(function (b) {
+      return '<button type="button" data-k="b:' + b.id + '" class="' + ("b:" + b.id === on ? "on" : "") + '">' + esc(b.name) + "</button>";
+    }).join("") + '<button type="button" class="new" data-k="new">+ New dashboard</button>';
+    $("db-pick").innerHTML = '<optgroup label="Alfred\'s pages">' + PAGES.map(function (p) {
+      return '<option value="p:' + p.slug + '"' + ("p:" + p.slug === on ? " selected" : "") + ">" + esc(p.title) + "</option>";
+    }).join("") + '</optgroup><optgroup label="Your dashboards">' + boards.map(function (b) {
+      return '<option value="b:' + b.id + '"' + ("b:" + b.id === on ? " selected" : "") + ">" + esc(b.name) + "</option>";
+    }).join("") + '<option value="new">+ New dashboard</option></optgroup>';
   }
-  $("db-tabs").addEventListener("click", function (e) {
-    var btn = e.target.closest("button");
-    if (!btn) return;
-    if (btn.dataset.new) {
+  function go(k) {
+    if (k === "new") {
       var name = prompt("Name the new dashboard");
-      if (!name) return;
+      if (!name) { renderTabs(); return; }
       api("POST", "/api/dashboards", { name: name, layout: [] }).then(function (row) {
         boards.push(row);
         pick(row.id);
       });
       return;
     }
-    pick(Number(btn.dataset.id));
+    show(k.slice(0, 2) === "b:" ? { board: Number(k.slice(2)) } : { page: k.slice(2) });
+  }
+  $("db-tabs").addEventListener("click", function (e) {
+    var btn = e.target.closest("button[data-k]");
+    if (btn) go(btn.dataset.k);
   });
+  $("db-pick").addEventListener("change", function (e) { go(e.target.value); });
 
   $("db-menu-btn").addEventListener("click", function (e) {
     e.stopPropagation();
@@ -165,8 +184,79 @@
     return api("POST", "/api/chart/custom", item.req);
   }
 
-  /* ── grid ──────────────────────────────────────────────────────────── */
-  function renderGrid() {
+  /* ── Alfred's pages: the read, the headline numbers, the charts ───────── */
+  function fmtNum(v) {
+    var a = Math.abs(v);
+    return a >= 10000 ? Math.round(v).toLocaleString() : a >= 100 ? v.toFixed(1) : a >= 10 ? v.toFixed(2) : v.toFixed(a >= 1 ? 3 : 4);
+  }
+  function delta(v, unit, label) {
+    var cls = v > 0 ? "up" : v < 0 ? "down" : "";
+    var arrow = v > 0 ? "▲" : v < 0 ? "▼" : "";
+    var n = unit === "bp" ? Math.round(v) : v.toFixed(Math.abs(v) < 10 ? 2 : 1);
+    return '<span class="' + cls + '">' + arrow + " " + (v > 0 ? "+" : "") + n + unit + "</span> " + label;
+  }
+  function spark(vals, up) {
+    var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals), r = (hi - lo) || 1;
+    var pts = vals.map(function (v, i) { return (i * 100 / (vals.length - 1)).toFixed(1) + "," + (28 - (v - lo) / r * 26).toFixed(1); }).join(" ");
+    return '<svg class="db-spark" viewBox="0 0 100 30" preserveAspectRatio="none"><polyline points="' + pts + '" style="stroke:' + (up ? "var(--up)" : "var(--down)") + '"/></svg>';
+  }
+  function paragraphs(t) {
+    return String(t || "").split(/\n\s*\n/).map(function (p) { return "<p>" + esc(p.trim()) + "</p>"; }).join("");
+  }
+  var pageSeq = 0;
+  function renderPage(slug) {
+    var seq = ++pageSeq, meta = PAGES.filter(function (p) { return p.slug === slug; })[0] || { title: "" };
+    $("db-page").hidden = false;
+    $("db-empty").hidden = true;
+    $("db-title-h").textContent = meta.title;
+    $("db-asof").textContent = "";
+    $("db-read").hidden = false;
+    $("db-read").innerHTML = '<div class="db-read-k">Alfred\'s read</div><div class="db-loading short"></div>';
+    $("db-kpis").innerHTML = "";
+    $("db-grid").innerHTML = '<div class="db-loading"></div><div class="db-loading"></div>';
+    fetch("/api/data/page/" + slug).then(function (r) { return r.json(); }).then(function (pg) {
+      if (seq !== pageSeq) return;
+      var asof = (pg.kpis[0] && pg.kpis[0].asof) || "";
+      $("db-asof").textContent = asof ? "Data to " + asof : "";
+      $("db-kpis").innerHTML = pg.kpis.map(function (k) {
+        return '<div class="card db-kpi"><div class="db-kpi-n">' + esc(k.name) + '</div><div class="kpi-v">' +
+          fmtNum(k.last) + (k.rate ? "%" : "") + '</div><div class="kpi-d">' + delta(k.day, k.unit, "day") + " · " +
+          delta(k.month, k.unit, "month") + "</div>" + spark(k.spark, k.month >= 0) + "</div>";
+      }).join("");
+      $("db-kpis").hidden = !pg.kpis.length;
+      $("db-grid").innerHTML = pg.charts.map(function (c, i) {
+        var sp = c.spec || {};
+        return '<article class="db-card' + (c.wide ? " wide" : "") + '" data-c="' + esc(c.id) + '">' +
+          '<div class="db-card-head"><div class="db-card-titles"><h3>' + esc(sp.title || c.title) + '</h3><p class="sub">' + esc(sp.subtitle || "") + "</p></div></div>" +
+          (c.spec ? '<div class="chart"><div class="chart-canvas"></div></div>' : '<p class="db-err">' + esc(c.error) + "</p>") +
+          '<p class="db-card-read"></p></article>';
+      }).join("");
+      pg.charts.forEach(function (c) {
+        if (c.spec) draw($("db-grid").querySelector('[data-c="' + c.id + '"] .chart'), c.spec);
+      });
+      if (pg.read && pg.read.fresh) showRead(pg.read);
+      else {
+        if (pg.read) showRead(pg.read, true);
+        api("POST", "/api/data/page/" + slug + "/read").then(function (rd) {
+          if (seq === pageSeq && rd && rd.overview) showRead(rd);
+        }).catch(function (e) {
+          if (seq === pageSeq && !pg.read) $("db-read").innerHTML = '<div class="db-read-k">Alfred\'s read</div><p class="db-err">' + esc(e.message) + "</p>";
+        });
+      }
+    });
+  }
+  function showRead(rd, stale) {
+    $("db-read").innerHTML = '<div class="db-read-k">Alfred\'s read<span>' + (stale ? "from " + esc(rd.as_of) + " · updating…" : "written " + esc(rd.written || "")) +
+      "</span></div>" + paragraphs(rd.overview);
+    Object.keys(rd.charts || {}).forEach(function (id) {
+      var el = $("db-grid").querySelector('[data-c="' + id + '"] .db-card-read');
+      if (el) el.textContent = rd.charts[id];
+    });
+  }
+
+  /* ── the reader's dashboards ───────────────────────────────────────── */
+  function renderBoard() {
+    $("db-page").hidden = true;
     var g = $("db-grid"), items = layout();
     $("db-empty").hidden = items.length > 0;
     g.innerHTML = items.map(function (it, i) {
@@ -218,7 +308,7 @@
       return;
     }
     save();
-    renderGrid();
+    renderBoard();
   });
 
   /* Drag to reorder (desktop): the grip arms the card, the drop moves it. */
@@ -250,7 +340,7 @@
     if (to !== dragFrom) {
       items.splice(to, 0, items.splice(dragFrom, 1)[0]);
       save();
-      renderGrid();
+      renderBoard();
     }
   });
   $("db-grid").addEventListener("dragend", function () {
@@ -268,18 +358,18 @@
     if (k === "heatmap" && n < 3) return "A heatmap needs three series or more.";
     return "";
   }
-  function seg(el, values, names, cur, key) {
+  var PERIODS = { "1m": "1 month", "3m": "3 months", "6m": "6 months", "1y": "1 year", "3y": "3 years", "5y": "5 years", "10y": "10 years" };
+  function seg(el, values, names, cur) {
     el.innerHTML = values.map(function (v) {
-      return '<button type="button" data-k="' + key + '" data-v="' + v + '" class="' + (v === cur ? "on" : "") + '">' + esc(names[v] || v) + "</button>";
+      return '<option value="' + v + '"' + (v === cur ? " selected" : "") + ">" + esc(names[v] || v) + "</option>";
     }).join("");
   }
   function renderControls() {
-    seg($("db-transform"), (D.transforms || []).filter(function (t) { return t !== "performance"; }), NAMES.transform, draft.transform, "transform");
-    seg($("db-type"), D.types || [], NAMES.type, draft.type, "type");
-    seg($("db-period"), D.periods || [], {}, draft.period, "period");
-    // A bar is performance and a heatmap is correlation: the transform row says so.
-    var fixed = draft.type === "bar" || draft.type === "heatmap" || draft.type === "scatter";
-    $("db-transform").querySelectorAll("button").forEach(function (b) { b.disabled = fixed; });
+    seg($("db-transform"), (D.transforms || []).filter(function (t) { return t !== "performance"; }), NAMES.transform, draft.transform);
+    seg($("db-type"), D.types || [], NAMES.type, draft.type);
+    seg($("db-period"), D.periods || [], PERIODS, draft.period);
+    // A bar is performance and a heatmap or scatter is daily changes: "Show" does not apply.
+    $("db-transform").disabled = draft.type === "bar" || draft.type === "heatmap" || draft.type === "scatter";
     $("db-picked").innerHTML = draft.series.map(function (id, i) {
       var c = CAT[id] || { label: id };
       return '<span class="chip"><span class="sw" style="background:' + PALETTE[i % PALETTE.length] + '"></span><span class="v">' + esc(c.label) +
@@ -390,11 +480,9 @@
     draft.series = draft.series.filter(function (s) { return s !== b.dataset.rm; });
     renderControls(); preview();
   });
-  ["db-transform", "db-type", "db-period"].forEach(function (id) {
-    $(id).addEventListener("click", function (e) {
-      var b = e.target.closest("button[data-k]");
-      if (!b || b.disabled) return;
-      draft[b.dataset.k] = b.dataset.v;
+  [["db-transform", "transform"], ["db-type", "type"], ["db-period", "period"]].forEach(function (pair) {
+    $(pair[0]).addEventListener("change", function (e) {
+      draft[pair[1]] = e.target.value;
       renderControls(); preview();
     });
   });
@@ -417,12 +505,11 @@
     b.layout = items;
     save();
     closeSheet();
-    renderGrid();
+    renderBoard();
   });
 
   /* ── start ─────────────────────────────────────────────────────────── */
-  var want = Number(new URL(location.href).searchParams.get("b"));
-  current = boards.some(function (b) { return b.id === want; }) ? want : (boards[0] && boards[0].id);
-  renderTabs();
-  renderGrid();
+  var qs = new URL(location.href).searchParams, want = Number(qs.get("b"));
+  if (boards.some(function (b) { return b.id === want; })) show({ board: want });
+  else show({ page: PAGES.some(function (p) { return p.slug === qs.get("p"); }) ? qs.get("p") : (PAGES[0] && PAGES[0].slug) });
 })();

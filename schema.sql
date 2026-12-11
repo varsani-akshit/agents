@@ -972,3 +972,12 @@ CREATE TABLE IF NOT EXISTS dashboards (
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS dashboards_owner ON dashboards (owner);
+
+-- Alfred's written read of each data page, once a day (signals/pages.py).
+CREATE TABLE IF NOT EXISTS data_notes (
+    slug        TEXT NOT NULL,
+    as_of       DATE NOT NULL,
+    body        JSONB NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (slug, as_of)
+);

@@ -5,6 +5,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import db
+
 from signals import custom
 
 
@@ -94,3 +96,101 @@ def test_dashboards_round_trip_through_the_api():
         finally:
             assert client.delete(f"/api/dashboards/{made['id']}").json() == {"deleted": True}
         assert client.delete(f"/api/dashboards/{made['id']}").status_code == 404
+
+
+def test_alfreds_pages_build_and_their_read_is_kept(monkeypatch):
+    from brain import router
+    from signals import pages
+
+    _fake(monkeypatch, rates=("C",))
+    monkeypatch.setattr(pages, "PAGES", [{"slug": "zz-test", "title": "Test page", "kpis": ["A", "C", "NOPE"],
+                                          "charts": [pages._c("a", ["A", "B"], "rebased", title="A and B"),
+                                                     pages._c("bad", ["A"], "ratio", title="Broken")]}])
+    monkeypatch.setattr(pages, "BY_SLUG", {"zz-test": pages.PAGES[0]})
+    built = pages.page("zz-test")
+    assert [k["symbol"] for k in built["kpis"]] == ["A", "C"] and built["kpis"][1]["unit"] == "bp"
+    assert built["charts"][0]["spec"]["title"] == "A and B" and "error" in built["charts"][1]
+    f = pages.facts(built["charts"][0]["spec"])
+    assert {"first", "last", "high", "low"} <= set(f["A"])
+    seen = {}
+
+    def fake_json(role, **kw):
+        seen["user"] = kw["user"]
+        return {"overview": "One.\n\nTwo.", "charts": [{"id": "a", "read": "A leads."}, {"id": "ghost", "read": "x"}]}, "test"
+    monkeypatch.setattr(router, "complete_json", fake_json)
+    try:
+        out = pages.write("zz-test", built)
+        assert out["fresh"] and out["overview"] == "One.\n\nTwo." and out["charts"] == {"a": "A leads."}
+        assert '"A"' in seen["user"] and "undervalued" in seen["user"]      # numbers given, judgement ruled out
+        assert pages.refresh_all() == {"zz-test": "fresh"}
+    finally:
+        db.execute("DELETE FROM data_notes WHERE slug='zz-test'")
+
+
+def test_every_standing_page_names_real_series():
+    from signals import pages
+
+    known = set(custom.FRED)
+    known |= {r["symbol"] for r in db.query("SELECT symbol FROM instruments")}
+    for p in pages.PAGES:
+        for sym in p["kpis"]:
+            assert sym in known, (p["slug"], sym)
+        for c in p["charts"]:
+            custom.normalise(c["req"])                                  # every request is well formed
+            for sym in c["req"]["series"]:
+                assert sym in known, (p["slug"], c["id"], sym)
+
+
+def test_daily_closes_fill_from_live_prints_when_the_daily_feed_stops():
+    from datetime import datetime, timedelta, timezone
+
+    from signals import stats
+
+    now = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
+    old = now - timedelta(days=20)
+    db.execute("DELETE FROM prices WHERE symbol='ZZFEED'")
+    db.execute("""INSERT INTO instruments (symbol, name, asset_class, source, source_id)
+                  VALUES ('ZZFEED', 'Test feed', 'metal', 't', 't') ON CONFLICT DO NOTHING""")
+    try:
+        db.execute("INSERT INTO prices (symbol, ts, price, grain, source) VALUES ('ZZFEED', %s, 100, '1d', 't')", (old,))
+        for d in (3, 2, 1):
+            db.execute("INSERT INTO prices (symbol, ts, price, grain, source) VALUES ('ZZFEED', %s, %s, '15m', 't')",
+                       (now - timedelta(days=d), 90 + d))
+        s = stats.load_daily(["ZZFEED"], lookback_days=40)["ZZFEED"].dropna()
+        assert s.iloc[0] == 100 and s.min() < 100                   # the stale daily price is not carried forward
+    finally:
+        db.execute("DELETE FROM prices WHERE symbol='ZZFEED'")
+        db.execute("DELETE FROM instruments WHERE symbol='ZZFEED'")
+
+
+def test_lbma_falls_back_to_futures_when_refused(monkeypatch):
+    import httpx
+
+    from ingest import prices
+
+    class Refused:
+        def __init__(self, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def get(self, url):
+            raise httpx.HTTPError("403 Forbidden")
+    calls = []
+    monkeypatch.setattr(prices.httpx, "Client", Refused)
+    monkeypatch.setattr(prices, "fetch_yfinance", lambda inst, period, interval: calls.append((inst, period)) or 5)
+    assert prices.fetch_lbma([{"symbol": "GOLD", "source_id": "XAU"}], days=45) == 5
+    assert calls == [([{"symbol": "GOLD", "source_id": "GC=F"}], "6mo")]
+
+
+def test_the_data_page_api_serves_alfreds_pages():
+    from fastapi.testclient import TestClient
+
+    from tests.test_core import _sign_in
+    from web.app import app
+
+    with TestClient(app) as client:
+        _sign_in(client)
+        assert '"pages"' in client.get("/data").text
+        pg = client.get("/api/data/page/rates").json()
+        assert pg["title"] == "Rates and the Fed" and pg["charts"] and "read" in pg
+        assert client.get("/api/data/page/nope").status_code == 404
+        assert client.post("/api/data/page/nope/read").status_code == 404

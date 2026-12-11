@@ -202,6 +202,13 @@ def job_edition() -> dict:
     result = edition.run()
     if not result.get("ok"):
         raise RuntimeError(f"edition failed: {result.get('error')}")
+    # The data pages' written read, once a day, after the paper is out.
+    try:
+        from signals import pages
+
+        result["pages"] = pages.refresh_all()
+    except Exception:  # noqa: BLE001 - the paper is what matters here
+        log.exception("data pages read failed")
     return {k: v for k, v in result.items() if k != "payload"}
 
 
