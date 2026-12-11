@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Data · Alfred{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ asset('data.css') }}">{% endblock %}
+{% block content %}
+<div class="db" id="db">
+  <header class="ph">
+    <h1>Data</h1>
+    <div class="db-head-actions">
+      <button type="button" class="iconbtn" id="db-menu-btn" aria-label="Dashboard options" aria-haspopup="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
+      </button>
+      <button type="button" class="btn btn-accent" id="db-add">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Add chart
+      </button>
+    </div>
+  </header>
+  <div class="db-menu" id="db-menu" hidden>
+    <button type="button" data-act="rename">Rename dashboard</button>
+    <button type="button" data-act="delete" class="danger">Delete dashboard</button>
+  </div>
+  <nav class="db-tabs" id="db-tabs" aria-label="Dashboards"></nav>
+  <div class="db-grid" id="db-grid"></div>
+  <p class="db-empty" id="db-empty" hidden>This dashboard is empty. Add a chart to start.</p>
+</div>
+
+<div class="db-scrim" id="db-scrim" hidden></div>
+<section class="db-sheet" id="db-sheet" role="dialog" aria-modal="true" aria-labelledby="db-sheet-title" hidden>
+  <header class="db-sheet-head">
+    <h2 id="db-sheet-title">Add chart</h2>
+    <button type="button" class="iconbtn" id="db-close" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+  </header>
+  <div class="db-seg db-mode" id="db-mode" role="tablist">
+    <button type="button" data-mode="build" class="on">Build</button>
+    <button type="button" data-mode="ready">Ready-made</button>
+  </div>
+  <div class="db-sheet-body">
+    <div id="db-build">
+      <label class="db-label" for="db-q">Series</label>
+      <div class="db-picked" id="db-picked"></div>
+      <input id="db-q" class="db-input" type="search" placeholder="Search gold, 10-year, CPI, a ticker…" autocomplete="off">
+      <div class="db-results" id="db-results"></div>
+      <div class="db-row">
+        <div><span class="db-label">Show</span><div class="db-seg" id="db-transform"></div></div>
+        <div><span class="db-label">Chart</span><div class="db-seg" id="db-type"></div></div>
+        <div><span class="db-label">Period</span><div class="db-seg" id="db-period"></div></div>
+      </div>
+      <label class="db-label" for="db-title">Title <span class="db-opt">optional</span></label>
+      <input id="db-title" class="db-input" type="text" maxlength="90" placeholder="Written for you if left empty">
+      <div class="db-preview">
+        <p class="db-hint" id="db-hint">Pick a series to see the chart.</p>
+        <div class="chart" id="db-preview-chart" hidden><div class="chart-canvas"></div></div>
+      </div>
+    </div>
+    <div id="db-ready" hidden>
+      <input id="db-rq" class="db-input" type="search" placeholder="Search ready-made charts" autocomplete="off">
+      <div class="db-results db-ready-list" id="db-ready-list"></div>
+    </div>
+  </div>
+  <footer class="db-sheet-foot">
+    <button type="button" class="btn" id="db-cancel">Cancel</button>
+    <button type="button" class="btn btn-accent" id="db-save" disabled>Add to dashboard</button>
+  </footer>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>window.ALFRED_DATA = {{ data_json|safe }};</script>
+<script src="{{ asset('data.js') }}" defer></script>
+{% endblock %}

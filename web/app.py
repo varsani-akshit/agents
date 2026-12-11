@@ -532,6 +532,101 @@ async def api_mind_analyse(iid: int, request: Request):
     return JSONResponse(json.loads(json.dumps({**out, "chart": k.get("chart")}, default=str)))
 
 
+# ─────────────────────────────── data tab ───────────────────────────────────
+@app.get("/data", response_class=HTMLResponse)
+async def data_page(request: Request):
+    """Dashboards the reader builds: any series, any transform, saved."""
+    from signals import custom
+
+    owner = auth.username_of(request) or "akshit"
+    boards = await asyncio.to_thread(custom.dashboards, owner)
+    cat = await asyncio.to_thread(custom.catalogue)
+    pack = await asyncio.to_thread(chartdata.latest_pack)
+    templates_ = [{"key": k, "title": v.get("title", k)} for k, v in pack.items()]
+    return page(request, "data.html", {
+        "active": "data",
+        "data_json": json.dumps({"boards": boards, "catalogue": cat, "templates": templates_,
+                                 "transforms": list(custom.TRANSFORMS), "types": list(custom.TYPES),
+                                 "periods": list(custom.PERIODS)}, default=str),
+    })
+
+
+@app.get("/api/series/catalogue")
+async def api_series_catalogue():
+    from signals import custom
+
+    return JSONResponse(await asyncio.to_thread(custom.catalogue))
+
+
+@app.post("/api/chart/custom")
+async def api_chart_custom(request: Request):
+    from signals import custom
+
+    try:
+        req = await request.json()
+    except ValueError:
+        return JSONResponse({"error": "send a JSON chart request"}, 400)
+    try:
+        spec = await asyncio.to_thread(custom.build, req if isinstance(req, dict) else {})
+    except custom.BadRequest as bad:
+        return JSONResponse({"error": str(bad)}, 400)
+    return JSONResponse(json.loads(json.dumps(spec, default=str)))
+
+
+def _board_owner(request: Request) -> str:
+    return auth.username_of(request) or "akshit"
+
+
+@app.get("/api/dashboards")
+async def api_dashboards(request: Request):
+    from signals import custom
+
+    rows = await asyncio.to_thread(custom.dashboards, _board_owner(request))
+    return JSONResponse(json.loads(json.dumps(rows, default=str)))
+
+
+@app.post("/api/dashboards")
+async def api_dashboard_create(request: Request):
+    from signals import custom
+
+    body = await request.json()
+    name = " ".join(str(body.get("name") or "").split())[:60] or "Untitled"
+    layout = custom.clean_layout(body.get("layout"))
+    row = await asyncio.to_thread(db.one, """INSERT INTO dashboards (owner, name, layout) VALUES (%s,%s,%s)
+                                              RETURNING id, name, layout, updated_at""",
+                                  (_board_owner(request), name, json.dumps(layout)))
+    return JSONResponse(json.loads(json.dumps(row, default=str)))
+
+
+@app.put("/api/dashboards/{bid}")
+async def api_dashboard_update(bid: int, request: Request):
+    from signals import custom
+
+    body = await request.json()
+    sets, args = [], []
+    if "name" in body:
+        sets.append("name=%s")
+        args.append(" ".join(str(body.get("name") or "").split())[:60] or "Untitled")
+    if "layout" in body:
+        sets.append("layout=%s")
+        args.append(json.dumps(custom.clean_layout(body.get("layout"))))
+    if not sets:
+        return JSONResponse({"error": "nothing to change"}, 400)
+    row = await asyncio.to_thread(db.one, f"""UPDATE dashboards SET {', '.join(sets)}, updated_at=now()
+                                               WHERE id=%s AND owner=%s RETURNING id, name, layout, updated_at""",
+                                  (*args, bid, _board_owner(request)))
+    if not row:
+        return JSONResponse({"error": "not found"}, 404)
+    return JSONResponse(json.loads(json.dumps(row, default=str)))
+
+
+@app.delete("/api/dashboards/{bid}")
+async def api_dashboard_delete(bid: int, request: Request):
+    row = await asyncio.to_thread(db.one, "DELETE FROM dashboards WHERE id=%s AND owner=%s RETURNING id",
+                                  (bid, _board_owner(request)))
+    return JSONResponse({"deleted": bool(row)}, 200 if row else 404)
+
+
 _WRITING: dict = {}
 
 

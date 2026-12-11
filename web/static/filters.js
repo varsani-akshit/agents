@@ -72,7 +72,7 @@
     root.classList.add("filters");
 
     function setFields(fs) {
-      fields = fs || []; byKey = {};
+      fields = Array.isArray(fs) ? fs : []; byKey = {};
       fields.forEach(function (f) { byKey[f.key] = f; });
       render();
     }

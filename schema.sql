@@ -959,3 +959,16 @@ CREATE TABLE IF NOT EXISTS k_runs (
     at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     stats  JSONB
 );
+
+-- ─────────────────────────── dashboards (the data tab) ───────────────────────
+-- A dashboard is a saved list of chart requests (signals/custom.py) or
+-- ready-made chart keys; every figure is recomputed from data on load.
+CREATE TABLE IF NOT EXISTS dashboards (
+    id          SERIAL PRIMARY KEY,
+    owner       TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    layout      JSONB NOT NULL DEFAULT '[]',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS dashboards_owner ON dashboards (owner);
