@@ -268,13 +268,20 @@ def _figures(key: str, v: dict) -> dict | None:
         user_message=f"{q}\nToday is {datetime.now(timezone.utc):%d %B %Y}.",
         model="gemini-flash-latest", purpose="paper.visual.figures",
         max_turns=4, max_tokens=4000, effort="low", use_web_search=True)
+    # Grounding cites each page it read; its title is the site's domain. A
+    # number whose source was not among them was not found by searching.
+    cited = {str(c.get("title") or "").lower().removeprefix("www.") for c in res.get("citations") or []}
+    if not cited:
+        return None
     text = res.get("text") or ""
     m = re.search(r"\{.*\}", text, re.S)
     try:
         data = json.loads(m.group(0)) if m else {}
     except ValueError:
         return None
-    return figures_spec(key, data.get("items") or [], _clip(v.get("title"), 90),
+    items = [i for i in data.get("items") or [] if isinstance(i, dict)
+             and any(h and h in str(i.get("source") or "").lower() for h in cited)]
+    return figures_spec(key, items, _clip(v.get("title"), 90),
                         data.get("unit") or v.get("unit") or "", _clip(v.get("why"), 140))
 
 

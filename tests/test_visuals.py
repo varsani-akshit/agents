@@ -72,3 +72,20 @@ def test_build_keeps_what_passes_and_drops_the_rest(monkeypatch):
     kinds = [out["visuals"][k]["kind"] for k in stories[0]["visuals"]]
     assert kinds == ["number", "chain"] and stories[1]["visuals"] == []
     assert out["close_note"] == "Gold rose."
+
+
+def test_figures_only_keep_numbers_from_pages_actually_searched(monkeypatch):
+    from brain import agent_gemini
+
+    reply = ('{"items": [{"label": "China", "value": 30, "source": "https://ustr.gov/a"},'
+             '{"label": "India", "value": 25, "source": "https://www.reuters.com/b"},'
+             '{"label": "EU", "value": 15, "source": "https://ustr.gov/c"},'
+             '{"label": "Made up", "value": 99, "source": "https://nowhere.example/x"}], "unit": "%"}')
+    v = {"kind": "figures", "question": "Tariff rates?", "title": "Tariffs"}
+    monkeypatch.setattr(agent_gemini, "run_agent", lambda **k: {"text": reply, "citations": []})
+    assert visuals._figures("v1", v) is None                       # no search, no figures
+    monkeypatch.setattr(agent_gemini, "run_agent", lambda **k: {"text": reply, "citations": [
+        {"url": "https://vertexaisearch.cloud.google.com/r1", "title": "ustr.gov"},
+        {"url": "https://vertexaisearch.cloud.google.com/r2", "title": "reuters.com"}]})
+    spec = visuals._figures("v1", v)
+    assert spec and "Made up" not in spec["categories"] and len(spec["categories"]) == 3
