@@ -253,3 +253,39 @@ def test_the_knowledge_map_page_and_api():
         tree = client.get("/api/mind?status=contested&days=7&kind=data,event&conf=0.5").json()
         assert {"domains", "total", "regions", "types"} <= set(tree)
         assert client.get("/api/mind/insight/999999999").status_code == 404
+
+
+def test_memories_explain_themselves_and_link_sources_not_summaries(monkeypatch):
+    from brain import router
+    from paper import knowledge as k
+
+    docs = [db.one("""INSERT INTO documents (source, url, title, body, fetched_at, content_hash)
+                      VALUES ('Pytest Wire', %s, %s, 'long body that must never reach the model', now(), %s)
+                      RETURNING id""", (f"https://example.test/{i}", f"pytest report {i}", f"pytest-k-{i}"))["id"]
+            for i in range(4)]
+    iid = db.one("""INSERT INTO k_insights (claim, why, kind, section, status, reasoning, evidence, evidence_n)
+                    VALUES ('pytest: rates rose', 'w', 'data', 'money', 'live', 'old reasoning', 'old line', 1)
+                    RETURNING id""")["id"]
+    seen = []
+
+    def fake(role, *, system, user, schema, purpose, max_tokens=0, premium_site=None):
+        seen.append(user)
+        return {"memories": [{"id": iid, "reasoning": "Because the Fed raised.", "evidence": "Four reports agree."}]}, "fake"
+
+    monkeypatch.setattr(router, "complete_json", fake)
+    try:
+        for d in docs[:3]:
+            db.execute("INSERT INTO k_sources (insight_id, doc_id) VALUES (%s,%s)", (iid, d))
+        k.explain_pending()                                    # 3 sources < 1 + EVIDENCE_REFRESH: not yet
+        assert db.one("SELECT evidence FROM k_insights WHERE id=%s", (iid,))["evidence"] == "old line"
+        db.execute("INSERT INTO k_sources (insight_id, doc_id) VALUES (%s,%s)", (iid, docs[3]))
+        k.explain_pending()
+        row = db.one("SELECT reasoning, evidence, evidence_n FROM k_insights WHERE id=%s", (iid,))
+        assert row == {"reasoning": "Because the Fed raised.", "evidence": "Four reports agree.", "evidence_n": 4}
+        prompt = next(u for u in seen if f"Memory {iid}" in u)
+        assert "pytest report 3" in prompt and "must never reach" not in prompt   # titles, not bodies
+        d = k.insight(iid)
+        assert d["source_count"] == 4 and d["outlets"] == [{"name": "Pytest Wire", "n": 4}]
+    finally:
+        db.execute("DELETE FROM k_insights WHERE id=%s", (iid,))
+        db.execute("DELETE FROM documents WHERE id = ANY(%s)", (docs,))

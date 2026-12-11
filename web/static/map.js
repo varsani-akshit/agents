@@ -322,7 +322,8 @@
     if (linked.length) h += '<h3>Most connected</h3>' + list(linked);
     if (fading.length) h += '<h3>Fading — retires unless reconfirmed</h3>' + list(fading);
     h += '<h3>How this works</h3><p>Every morning, with the paper, Alfred reads the day\'s reporting and updates its memory: new knowledge is added, restated knowledge is confirmed and its clock restarts, outdated knowledge is replaced, and conflicting claims stay marked until the evidence settles them.</p>' +
-         '<p>Each kind of memory ages at its own pace — an event in about two weeks, a data point in six, a policy position in two months, a trend in three, a cause in six, a structural fact in a year — and is retired if nothing reconfirms it. The domains and topics are not fixed: Alfred re-clusters everything it knows every morning, keeping a topic\'s name while most of it holds.</p></div>';
+         '<p>Each kind of memory ages at its own pace — an event in about two weeks, a data point in six, a policy position in two months, a trend in three, a cause in six, a structural fact in a year — and is retired if nothing reconfirms it. The domains and topics are not fixed: Alfred re-clusters everything it knows every morning, keeping a topic\'s name while most of it holds.</p>' +
+         '<p>Each memory carries its reasoning and one line on what its evidence says together. The reports themselves are linked, not summarised, so a memory stays short however many sources back it.</p></div>';
     panel.innerHTML = h;
   }
 
@@ -350,6 +351,16 @@
       h += '<div class="kick">' + esc(k.domain || "Emerging") + (k.topic ? " › " + esc(k.topic) : "") + '</div>';
       h += '<h2>' + esc(k.claim) + '</h2>';
       if (k.why) h += '<p class="why">' + esc(k.why) + '</p>';
+      if (k.reasoning) h += '<h3>Reasoning</h3><p class="reason">' + esc(k.reasoning) + '</p>';
+      // The evidence: one line for what the sources say together, then the
+      // sources themselves as plain links — never summarised one by one.
+      h += '<div class="evidence"><div class="ev-head">Evidence · ' + k.source_count + (k.source_count === 1 ? ' report' : ' reports') + '</div>';
+      if (k.evidence) h += '<p class="ev-line">' + esc(k.evidence) + '</p>';
+      if (k.outlets.length) h += '<p class="ev-outlets">' + k.outlets.map(function (o) { return esc(o.name) + (o.n > 1 ? ' <b>' + o.n + '</b>' : ''); }).join(' · ') + '</p>';
+      if (k.sources.length) h += '<ul class="ev-links">' + k.sources.map(function (s) {
+        return '<li><a href="' + esc(s.url) + '" target="_blank" rel="noopener">' + esc(s.title) + '</a> <span>' + esc(s.source + ', ' + s.when) + '</span></li>'; }).join("") +
+        (k.source_count > k.sources.length ? '<li class="more">and ' + (k.source_count - k.sources.length) + ' earlier reports</li>' : '') + '</ul>';
+      h += '</div>';
       if (k.status === "contested") h += '<p class="note contested"><b>Contested.</b> ' + esc(k.note || "Reports conflict on this.") + '</p>';
       if (k.status === "superseded" || k.status === "retired") h += '<p class="note old"><b>' + (k.status === "retired" ? "Retired" : "Replaced") + '.</b> ' + esc(k.note || "") + '</p>';
       h += '<dl class="facts">' +
@@ -368,8 +379,6 @@
         return '<li><span>' + esc(p.claim) + '</span><small>' + esc((p.note || "") + (p.when ? " · " + p.when : "")) + '</small></li>'; }).join("") + '</ul>';
       if (k.stories.length) h += '<h3>Stories it comes from</h3><ul class="plist">' + k.stories.map(function (s) {
         return '<li>' + esc(s.title) + '</li>'; }).join("") + '</ul>';
-      if (k.sources.length) h += '<h3>Sources</h3><details class="srcs"><summary>Built from ' + k.sources.length + (k.sources.length === 1 ? " report" : " reports") + '</summary><ul class="plist src">' +
-        k.sources.map(function (s) { return '<li><a href="' + esc(s.url) + '" target="_blank" rel="noopener">' + esc(s.title) + '</a><small>' + esc(s.source + " · " + s.when) + '</small></li>'; }).join("") + '</ul></details>';
       panel.innerHTML = h;
       panel.scrollTop = 0;
     });

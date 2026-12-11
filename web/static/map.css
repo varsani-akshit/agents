@@ -120,3 +120,18 @@ details.srcs[open] summary::before { content: "▾ "; }
   .km-panel { padding: 18px 4px 40px; }
 }
 .km-empty[hidden] { display: none; }
+
+/* reasoning, then the evidence that links the sources */
+.km-panel .reason { font: 400 15px/1.6 var(--serif); color: var(--ink); margin: 0; }
+.evidence { margin: 18px 0 4px; padding: 14px 15px 12px; background: var(--wash); border-radius: 8px; }
+.ev-head { font: 600 10.5px/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--ink3); margin-bottom: 8px; }
+.ev-line { font: italic 400 14.5px/1.5 var(--serif); color: var(--ink); margin: 0 0 8px; }
+.ev-outlets { font: 400 12px/1.5 var(--sans); color: var(--ink2); margin: 0 0 8px; }
+.ev-outlets b { font-weight: 600; color: var(--ink); }
+.ev-links { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
+.ev-links li { padding: 6px 0; border-bottom: 1px solid var(--rule); font: 400 12.5px/1.4 var(--sans); }
+.ev-links li:last-child { border-bottom: 0; }
+.ev-links a { color: var(--ink); text-decoration: none; }
+.ev-links a:hover { text-decoration: underline; text-underline-offset: 2px; }
+.ev-links span { color: var(--ink3); white-space: nowrap; }
+.ev-links .more { color: var(--ink3); font-style: italic; }

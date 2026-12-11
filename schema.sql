@@ -927,6 +927,12 @@ CREATE TABLE IF NOT EXISTS k_insights (
     embedding      vector(1024),
     embed_model    TEXT
 );
+-- A memory explains itself: the reasoning behind it, then one short line
+-- summarising what its sources say together. Sources are linked, never
+-- summarised one by one, so a memory stays small however many reports back it.
+ALTER TABLE k_insights ADD COLUMN IF NOT EXISTS reasoning TEXT;
+ALTER TABLE k_insights ADD COLUMN IF NOT EXISTS evidence TEXT;
+ALTER TABLE k_insights ADD COLUMN IF NOT EXISTS evidence_n INT NOT NULL DEFAULT 0;   -- sources when evidence was written
 CREATE INDEX IF NOT EXISTS k_insights_status_idx ON k_insights (status, section);
 CREATE INDEX IF NOT EXISTS k_insights_embedding_idx ON k_insights USING hnsw (embedding vector_cosine_ops);
 CREATE TABLE IF NOT EXISTS k_sources (

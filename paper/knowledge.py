@@ -89,6 +89,14 @@ SUPPORT = ["not supported by the cited reports",
            "official data or several independent outlets confirm it"]
 
 
+REASONING = ("2-4 sentences explaining the knowledge itself, as an analyst would: why it is so — the "
+             "cause, mechanism, incentives or context behind it — and what it implies or connects to. "
+             "Explain the world, not the sources: never mention reports, coverage, outlets or 'this memory'.")
+EVIDENCE = ("one line, under 30 words: what the sources establish together and who says it, with dates "
+            "(e.g. 'The Fed's statement and Reuters, AP and Bloomberg coverage on 10-11 Dec agree on the "
+            "0.25-point rise'). Never summarise reports one by one.")
+
+
 # ─────────────────────────────── drafting (System 2) ─────────────────────────
 _DRAFT_SCHEMA = {
     "type": "object",
@@ -97,11 +105,13 @@ _DRAFT_SCHEMA = {
         "properties": {
             "claim": {"type": "string", "description": "one standalone sentence, under 35 words, with the numbers, names and dates that make it precise; true as of today; not a headline"},
             "why": {"type": "string", "description": "under 30 words: why someone following world affairs and money should remember it"},
+            "reasoning": {"type": "string", "description": REASONING},
+            "evidence": {"type": "string", "description": EVIDENCE},
             "type": {"type": "string", "enum": list(TYPES)},
             "sources": {"type": "array", "items": {"type": "integer"}, "description": "report ids [r123] that establish it"},
             "countries": {"type": "array", "items": {"type": "string"}, "description": "ISO-2 codes of the countries it is about (EU for the European Union)"},
         },
-        "required": ["claim", "why", "type", "sources", "countries"]}}},
+        "required": ["claim", "why", "reasoning", "evidence", "type", "sources", "countries"]}}},
     "required": ["memories"],
 }
 
@@ -160,6 +170,7 @@ def draft(t: dict, since: datetime) -> list[dict]:
         if not src or len(claim) < 20:
             continue
         out.append({"claim": claim[:400], "why": (d.get("why") or "")[:300],
+                    "reasoning": (d.get("reasoning") or "")[:900], "evidence": (d.get("evidence") or "")[:300],
                     "kind": d.get("type") if d.get("type") in TYPES else "event",
                     "sources": src, "official": any(tier.get(s) == 1 for s in src),
                     "countries": sorted({c.upper()[:2] for c in d.get("countries") or [] if c}),
@@ -228,10 +239,11 @@ def _insert(d: dict, topic_id=None, status: str = "live", note: str = "", contra
     from memory import embed
 
     iid = db.one(
-        """INSERT INTO k_insights (topic_id, claim, why, kind, shelf_days, section, regions, thread_ids, confidence,
-                                   status, status_note, contradicts, embedding, embed_model)
-           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::vector,%s) RETURNING id""",
-        (topic_id, d["claim"], d["why"], d["kind"], d["shelf"], d["section"], json.dumps(d["countries"]),
+        """INSERT INTO k_insights (topic_id, claim, why, reasoning, evidence, evidence_n, kind, shelf_days, section,
+                                   regions, thread_ids, confidence, status, status_note, contradicts, embedding, embed_model)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::vector,%s) RETURNING id""",
+        (topic_id, d["claim"], d["why"], d.get("reasoning") or None, d.get("evidence") or None,
+         len(d["sources"]) if d.get("evidence") else 0, d["kind"], d["shelf"], d["section"], json.dumps(d["countries"]),
          [d["thread"]], d["confidence"], status, note or None, contradicts, _vec(d["vec"]),
          embed.active_model()))["id"]
     for s in d["sources"]:
@@ -542,6 +554,77 @@ def name_clusters() -> int:
     return done
 
 
+_EXPLAIN_SCHEMA = {
+    "type": "object",
+    "properties": {"memories": {"type": "array", "items": {
+        "type": "object",
+        "properties": {
+            "id": {"type": "integer"},
+            "reasoning": {"type": "string", "description": REASONING},
+            "evidence": {"type": "string", "description": EVIDENCE},
+        },
+        "required": ["id", "reasoning", "evidence"]}}},
+    "required": ["memories"],
+}
+EVIDENCE_REFRESH = 3     # rewrite the evidence line once this many new sources have arrived
+
+
+def explain_pending(limit: int = 400, batch: int = 10) -> int:
+    """Write the reasoning where it is missing, and re-summarise the evidence
+    where enough new sources have arrived. Reads source titles only, at most
+    the newest dozen plus a count per outlet, so the cost is flat however
+    many reports a memory gathers."""
+    from brain import router
+
+    rows = db.query(
+        """SELECT k.id, k.claim, k.why, k.reasoning, n.n FROM k_insights k
+           JOIN LATERAL (SELECT count(*) AS n FROM k_sources s WHERE s.insight_id = k.id) n ON true
+           WHERE k.status IN ('live','contested')
+             AND (k.reasoning IS NULL OR k.evidence IS NULL OR n.n >= k.evidence_n + %s)
+           ORDER BY k.confidence DESC LIMIT %s""", (EVIDENCE_REFRESH, limit))
+    def _one(chunk):
+        parts = []
+        for r in chunk:
+            titles = db.query(
+                """SELECT d.source, d.title, coalesce(d.published_at, d.fetched_at) AS at
+                   FROM k_sources s JOIN documents d ON d.id = s.doc_id WHERE s.insight_id=%s
+                   ORDER BY coalesce(d.published_at, d.fetched_at) DESC LIMIT 12""", (r["id"],))
+            outlets = db.query(
+                """SELECT d.source, count(*) AS n FROM k_sources s JOIN documents d ON d.id = s.doc_id
+                   WHERE s.insight_id=%s GROUP BY 1 ORDER BY 2 DESC LIMIT 8""", (r["id"],))
+            parts.append(f"## Memory {r['id']}\n{r['claim']}\n"
+                         + (f"Why it matters: {r['why']}\n" if r["why"] else "")
+                         + (f"Current reasoning: {r['reasoning']}\n" if r["reasoning"] else "")
+                         + f"{r['n']} sources; by outlet: " + ", ".join(f"{o['source']} ({o['n']})" for o in outlets) + "\n"
+                         + "\n".join(f"- {t['at']:%d %b} · {t['source']}: {t['title']}" for t in titles))
+        try:
+            payload, _ = router.complete_json(
+                "desk",
+                system=("You keep a reader's knowledge base of world affairs and money. For each memory, "
+                        "explain the knowledge — why it is so and what it implies — then write one line on what "
+                        "its sources establish together. Keep existing reasoning unless the sources change it. "
+                        "Never give buy or sell advice."),
+                user="\n\n".join(parts), schema=_EXPLAIN_SCHEMA, purpose="knowledge.explain", max_tokens=3500)
+        except Exception as exc:  # noqa: BLE001
+            from brain import client
+
+            if isinstance(exc, client.BudgetExceeded):
+                raise
+            log.warning("explaining memories failed: %s", exc)
+            return 0
+        n_by, done = {r["id"]: r["n"] for r in chunk}, 0
+        for m in payload.get("memories") or []:
+            if m.get("id") in n_by and m.get("reasoning"):
+                db.execute("""UPDATE k_insights SET reasoning=%s, evidence=%s, evidence_n=%s WHERE id=%s""",
+                           (m["reasoning"][:900], (m.get("evidence") or "")[:300], n_by[m["id"]], m["id"]))
+                done += 1
+        return done
+
+    chunks = [rows[i:i + batch] for i in range(0, len(rows), batch)]
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        return sum(observe.ctx_map(pool, _one, chunks))
+
+
 def link(new_ids: list[int]) -> int:
     """Links across the map: does knowing A change how you read B?"""
     made = 0
@@ -618,6 +701,7 @@ def refresh(hours: int = 26, limit: int = MAX_STORIES, workers: int = WORKERS) -
         out["retired"] = retire()
         out["clusters"] = recluster()
         out["named"] = name_clusters()
+        out["explained"] = explain_pending()
         new_ids = [r["id"] for r in db.query("SELECT id FROM k_insights WHERE id > %s AND status='live'", (before,))]
         out["links"] = link(new_ids)
         db.execute("INSERT INTO k_runs (stats) VALUES (%s)", (json.dumps(out),))
@@ -721,14 +805,20 @@ def insight(iid: int) -> dict:
            LEFT JOIN k_clusters t ON t.id = o.topic_id LEFT JOIN k_clusters d ON d.id = t.parent_id
            WHERE (l.a=%s OR l.b=%s) AND o.status IN ('live','contested') ORDER BY l.p DESC LIMIT 8""",
         (iid, iid, iid))
+    # Sources are linked, not summarised: the newest few, the outlets, a count.
     srcs = db.query(
         """SELECT d.title, d.url, d.source, coalesce(d.published_at, d.fetched_at) AS at
            FROM k_sources s JOIN documents d ON d.id = s.doc_id WHERE s.insight_id=%s
-           ORDER BY coalesce(d.published_at, d.fetched_at) DESC LIMIT 20""", (iid,))
+           ORDER BY coalesce(d.published_at, d.fetched_at) DESC LIMIT 8""", (iid,))
+    outlets = db.query("""SELECT d.source, count(*) AS n FROM k_sources s JOIN documents d ON d.id = s.doc_id
+                          WHERE s.insight_id=%s GROUP BY 1 ORDER BY 2 DESC""", (iid,))
     stories = db.query("SELECT id, title FROM threads WHERE id = ANY(%s)", (k["thread_ids"] or [],))
     left = k["shelf_days"] - (datetime.now(timezone.utc) - k["last_confirmed"]).days
     return {
         "id": k["id"], "claim": k["claim"], "why": k["why"], "kind": k["kind"],
+        "reasoning": k["reasoning"], "evidence": k["evidence"],
+        "source_count": sum(o["n"] for o in outlets),
+        "outlets": [{"name": o["source"], "n": o["n"]} for o in outlets[:10]],
         "type": TYPES.get(k["kind"], (k["kind"],))[0], "status": k["status"], "note": k["status_note"],
         "confidence": round(k["confidence"] or 0, 2), "section": sections.title(k["section"] or "world"),
         "domain": k["domain"], "topic": k["topic"], "regions": k["regions"], "confirmations": k["confirmations"],
