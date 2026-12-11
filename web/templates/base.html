@@ -4,10 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="theme-color" content="#F4F5F4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#FFFFFF">
 <title>{% block title %}Alfred{% endblock %}</title>
-<link rel="preload" href="{{ asset('fonts/geist.woff2') }}" as="font" type="font/woff2" crossorigin>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="{{ asset('style.css') }}">
+<link rel="stylesheet" href="{{ asset('ui.css') }}">
 {% block head %}{% endblock %}
 <link rel="icon" href="{{ FAVICON }}">
 </head>
@@ -84,12 +87,38 @@
 <div class="scrim" id="scrim"></div>
 {% endblock %}
 <div class="panel"><main class="shell">{% block content %}{% endblock %}</main></div>
+{% if user and not hide_ask and active != 'ask' %}
+{# Ask Alfred: a round button on every page that opens a chat. On the paper
+   it asks about the paper (and the story you pointed at); elsewhere it asks
+   the archive. #}
+<button type="button" class="askdock-fab" id="askfab" aria-label="Ask Alfred" aria-controls="askdock" aria-expanded="false">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>
+</button>
+<section class="askdock" id="askdock" aria-label="Ask Alfred" hidden>
+  <header class="askdock-head">
+    <div><div class="askdock-title">Ask Alfred</div><div class="askdock-ctx" id="askctx">{{ 'About today\'s paper' if active == 'paper' else 'Anything in the archive' }}</div></div>
+    <button type="button" class="iconbtn" id="askclose" aria-label="Close">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
+  </header>
+  <div class="askdock-log" id="asklog">
+    <p class="askdock-hint">Ask what a term means, how two stories connect, or what history says.</p>
+  </div>
+  <form class="askdock-form" id="askform">
+    <textarea id="askq" rows="1" placeholder="Ask a question…" aria-label="Your question"></textarea>
+    <button type="submit" id="asksend" class="btn-accent" aria-label="Send">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+    </button>
+  </form>
+</section>
+{% endif %}
 <script>window.MIA_CHARTS = {{ charts_json|default("{}", true)|safe }};</script>{# default guards routes that bypass page(): login rendered "window.MIA_CHARTS = ;" and threw on every load. #}
 <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
 <script src="{{ asset('charts.js') }}"></script>
 <script src="{{ asset('nav.js') }}" defer></script>
 <script src="{{ asset('local.js') }}" defer></script>
 <script src="{{ asset('tables.js') }}" defer></script>
+<script src="{{ asset('askdock.js') }}" defer></script>
 {% block scripts %}{% endblock %}
 </body>
 </html>
