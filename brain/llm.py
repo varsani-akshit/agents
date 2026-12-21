@@ -158,11 +158,71 @@ def _coerce(payload: Any, schema: dict) -> dict:
     return payload
 
 
+class Salvaged(dict):
+    """A reply that was cut off, kept up to its last complete list item."""
+    kept = 0
+
+
 def _extract_json(text: str) -> Any:
     text = text.strip()
     if text.startswith("```"):
         text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.S)
-    return json.loads(text)
+    try:
+        # strict=False lets a raw line break inside a string through: models
+        # write one now and then, and it is the reply's meaning that matters.
+        return json.loads(text, strict=False)
+    except json.JSONDecodeError:
+        kept = _salvage(text)
+        if kept is None:
+            raise
+        return kept
+
+
+def _salvage(text: str) -> "Salvaged | None":
+    """Recover a reply that stops mid-way, as Llama's occasionally do.
+
+    Walks the text tracking strings and brackets, remembers the last point
+    where an item of a top-level list was complete, cuts there and closes
+    whatever is still open. A batch of twenty sorted articles cut off at the
+    seventeenth keeps sixteen; the rest are simply still pending next run.
+    Returns None when nothing whole can be kept, so the caller retries.
+    """
+    if not text.startswith("{"):
+        return None
+    stack: list[str] = []
+    in_str = esc = False
+    cut, closing = None, ""
+    for i, ch in enumerate(text):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append("}" if ch == "{" else "]")
+        elif ch in "}]":
+            if not stack:
+                return None
+            stack.pop()
+            # an item of a list held directly by the top-level object just closed
+            if len(stack) == 2 and stack[0] == "}" and stack[1] == "]":
+                cut, closing = i + 1, "".join(reversed(stack))
+    if cut is None:
+        return None
+    try:
+        obj = json.loads(text[:cut] + closing, strict=False)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    out = Salvaged(obj)
+    out.kept = sum(len(v) for v in obj.values() if isinstance(v, list))
+    return out
 
 
 # ─────────────────────────────── provider calls ─────────────────────────────
@@ -312,10 +372,20 @@ def _call_azure_json(model, system, user, schema, max_tokens):
     _check(r)
     d = r.json()
     u = d.get("usage", {})
-    text = (d["choices"][0]["message"].get("content") or "").strip()
+    choice = d["choices"][0]
+    text = (choice["message"].get("content") or "").strip()
+    why = choice.get("finish_reason") or "?"
     if not text:
-        raise ProviderError("empty completion (reasoning may have consumed the budget)")
-    return _extract_json(text), u.get("prompt_tokens", 0), u.get("completion_tokens", 0)
+        raise ProviderError(f"empty completion (finish_reason {why}; reasoning may have consumed the budget)")
+    try:
+        payload = _extract_json(text)
+    except json.JSONDecodeError as exc:
+        # Say why the reply ended, so a cut-off is told apart from bad JSON.
+        raise ProviderError(f"unreadable JSON ({exc}); reply ended with finish_reason {why} "
+                            f"after {len(text)} characters: …{text[-80:]!r}") from exc
+    if isinstance(payload, Salvaged):
+        payload.why = why
+    return payload, u.get("prompt_tokens", 0), u.get("completion_tokens", 0)
 
 
 # ───────────────────────────────── public API ───────────────────────────────
@@ -385,7 +455,17 @@ def complete_json(
             if attempt != spec:
                 log.warning("%s fell back to %s", spec, attempt)
             log.info("%s via %s: $%.5f (in=%s out=%s)", purpose, attempt, usd, itok, otok)
-            health.record(health.MODELS, health.model_name(attempt), "ok", (time.monotonic() - t0) * 1000)
+            if isinstance(payload, Salvaged):
+                # Keep a cut-off reply only if every required part arrived; a
+                # paper section missing its briefs is retried, not accepted.
+                missing = [k for k in schema.get("required", []) if k not in payload]
+                if missing:
+                    raise ProviderError(f"reply cut off before {', '.join(missing)}")
+                health.record(health.MODELS, health.model_name(attempt), "warn", (time.monotonic() - t0) * 1000,
+                              f"{purpose}: reply cut off (finish_reason {getattr(payload, 'why', '?')}); "
+                              f"kept {payload.kept} complete items, the rest wait for the next run")
+            else:
+                health.record(health.MODELS, health.model_name(attempt), "ok", (time.monotonic() - t0) * 1000)
             return _coerce(payload, schema)
 
         except Exception as exc:  # noqa: BLE001

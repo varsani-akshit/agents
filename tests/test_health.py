@@ -251,3 +251,56 @@ def test_fred_downloads_are_watched_per_series(monkeypatch):
     monkeypatch.setattr(fred.config, "FRED_API_KEY", "")
     fred.fetch_series("DGSX")
     assert seen[-1][2:] == ("fail", "FRED_API_KEY is not set")
+
+
+def test_a_cut_off_reply_keeps_its_complete_items():
+    from brain import llm
+
+    cut = '{"items": [{"id": 1, "summary": "Oil \\"fell\\" {sharply}"}, {"id": 2, "summary": "Gold [rose]"}, {"id": 3, "summ'
+    got = llm._extract_json(cut)
+    assert isinstance(got, llm.Salvaged) and got == {"items": [{"id": 1, "summary": 'Oil "fell" {sharply}'},
+                                                               {"id": 2, "summary": "Gold [rose]"}]} and got.kept == 2
+    assert llm._extract_json('{"items": [{"summary": "one\ntwo"}]}') == {"items": [{"summary": "one\ntwo"}]}
+    for hopeless in ('{"items": [{"id": 1, "su', "not json", "[1, 2", '{"a": 1, "b": "x'):
+        with pytest.raises(Exception):
+            llm._extract_json(hopeless)
+
+
+def test_cut_off_replies_are_kept_only_when_whole_enough(monkeypatch):
+    from brain import llm
+
+    seen = []
+    monkeypatch.setattr(health, "record", lambda *a, **k: seen.append(a))
+    monkeypatch.setattr(llm, "available", lambda spec: True)
+    monkeypatch.setattr(llm, "spend", type("S", (), {"owner": staticmethod(lambda: None)}))
+    monkeypatch.setattr(llm.db, "execute", lambda *a, **k: 1)
+    reply = {"text": ""}
+
+    def fake_azure(model, system, user, schema, max_tokens):
+        return llm._extract_json(reply["text"]), 10, 10
+    monkeypatch.setattr(llm, "_call_azure_json", fake_azure)
+    items = {"type": "object", "properties": {"items": {"type": "array"}}, "required": ["items"]}
+    reply["text"] = '{"items": [{"id": 1}, {"id": 2}, {"id'
+    out = llm.complete_json("azure:llama", system="s", user="u", schema=items, purpose="classify", fallback="azure:llama")
+    assert out == {"items": [{"id": 1}, {"id": 2}]}
+    assert seen[-1][2] == "warn"                                    # degraded, not failed: the batch was kept
+    paper = {"type": "object", "properties": {"stories": {"type": "array"}, "briefs": {"type": "array"}},
+             "required": ["stories", "briefs"]}
+    reply["text"] = '{"stories": [{"id": 1}, {"id": 2}, {"i'
+    with pytest.raises(llm.ProviderError, match="briefs"):        # a section missing its briefs is retried
+        llm.complete_json("azure:llama", system="s", user="u", schema=paper, purpose="desk", fallback="azure:llama")
+
+
+def test_azure_says_why_a_reply_was_unreadable(monkeypatch):
+    import httpx
+
+    from brain import llm
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        body = {"choices": [{"message": {"content": "{\"items\": [{\"id\": 1, \"su"}, "finish_reason": "content_filter"}],
+                "usage": {}}
+        return httpx.Response(200, json=body, request=httpx.Request("POST", url))
+    monkeypatch.setattr(llm.httpx, "post", fake_post)
+    monkeypatch.setattr(llm, "_azure_base", lambda model: ("https://x.test/v1", {}))
+    with pytest.raises(llm.ProviderError, match="finish_reason content_filter"):
+        llm._call_azure_json("Llama", "s", "u", {"type": "object"}, 100)
