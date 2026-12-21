@@ -100,8 +100,15 @@ def run(source: str, fn: Callable[..., dict | None], **kw) -> dict:
         health.record(health.DATA, source, "fail", (time.time() - t0) * 1000, f"{type(exc).__name__}: {exc}")
         return {"source": source, "ok": False, "error": str(exc)}
     rows = int(out.get("rows", 0))
-    health.record(health.DATA, source, "ok" if rows else "warn", (time.time() - t0) * 1000,
-                  f"{rows} rows" if rows else "ran, but brought no new rows")
+    # A feed made of several sources reports a part that failed as "<part>_error"
+    # and carries on; the run worked, but not wholly.
+    parts = {k[:-6]: v for k, v in out.items() if k.endswith("_error") and v}
+    if parts:
+        health.record(health.DATA, source, "warn", (time.time() - t0) * 1000,
+                      f"{rows} rows; " + "; ".join(f"{k} failed: {str(v)[:120]}" for k, v in parts.items()))
+    else:
+        health.record(health.DATA, source, "ok" if rows else "warn", (time.time() - t0) * 1000,
+                      f"{rows} rows" if rows else "ran, but brought no new rows")
     detail = {k: v for k, v in out.items() if k != "rows"}
     record(source, True, rows, time.time() - t0, detail=detail)
     log.info("%s: %d rows in %.0fs", source, rows, time.time() - t0)

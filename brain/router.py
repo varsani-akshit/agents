@@ -72,6 +72,17 @@ def chain_for(role: str, *, premium_site: str | None = None) -> list[str]:
     return [s for s in roles[role] if llm.available(s)] or roles[role][:1]
 
 
+def _same_again(exc: Exception) -> bool:
+    """Whether a second try on the same model could go differently.
+
+    Not for a content filter (Azure refuses the same war report every time)
+    nor for a long call that timed out (a second wait of up to eleven minutes
+    is what made the paper's editor late): those go to the next model."""
+    text = str(exc).lower()
+    return not any(k in text for k in ("content_filter", "filtered due to", "responsibleaipolicyviolation",
+                                       "timed out", "timeout"))
+
+
 def _pause(exc: Exception, attempt: int) -> None:
     """A rate limit or a busy server clears in seconds; retrying at once just
     hits it again and spills onto the next (often weaker) model. Llama on
@@ -106,7 +117,10 @@ def complete_json(role: str, *, system: str, user: str, schema: dict,
                 last = exc
                 log.warning("%s: role=%s %s attempt %d failed (%s)",
                             purpose, role, spec, attempt + 1, str(exc)[:160])
-                _pause(exc, attempt)
+                if _same_again(exc):
+                    _pause(exc, attempt)
+                else:
+                    break       # the same model would refuse or stall again
     raise llm.ProviderError(f"{purpose}: role '{role}' exhausted its chain ({last})")
 
 
@@ -132,5 +146,8 @@ def complete_text(role: str, *, system: str, user: str, purpose: str,
                 last = exc
                 log.warning("%s: role=%s %s attempt %d failed (%s)",
                             purpose, role, spec, attempt + 1, str(exc)[:160])
-                _pause(exc, attempt)
+                if _same_again(exc):
+                    _pause(exc, attempt)
+                else:
+                    break       # the same model would refuse or stall again
     raise llm.ProviderError(f"{purpose}: role '{role}' exhausted its chain ({last})")
