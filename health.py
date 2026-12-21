@@ -192,8 +192,12 @@ def probe() -> dict:
         row = db.one("SELECT max(created_at) AS at, count(*) AS n FROM editions WHERE edition_date=%s AND status='published'", (want,))
         record(FRESH, "Morning paper", "ok" if row and row["n"] else "fail",
                detail=f"{want:%a %d %b}: {row['n']} version(s)" if row and row["n"] else f"no paper for {want:%a %d %b}")
-        n = db.one("SELECT count(*) AS n FROM data_notes WHERE as_of=%s", (want,))["n"]
-        record(FRESH, "Data pages' read", "ok" if n >= 9 else "warn" if n else "fail", detail=f"{n} of 9 pages written for {want:%d %b}")
+        # The pages date their read by UTC, so count what was written since
+        # the morning paper was due rather than matching a date.
+        since = (due if local >= due else due - timedelta(days=1)) - timedelta(hours=2)
+        n = db.one("SELECT count(DISTINCT slug) AS n FROM data_notes WHERE created_at >= %s", (since,))["n"]
+        record(FRESH, "Data pages' read", "ok" if n >= 9 else "warn" if n else "fail",
+               detail=f"{n} of 9 pages written for {want:%a %d %b}")
     except Exception as exc:  # noqa: BLE001
         record(FRESH, "Morning paper", "fail", detail=str(exc))
     try:
@@ -300,7 +304,7 @@ def backfill(days: int = 90) -> dict:
     try:
         from ingest import feeds
 
-        live_sources = {s["name"] for s in feeds.load_sources()}
+        live_sources = {s["name"] for s in feeds.load_sources() if not s.get("personal")}
     except Exception:  # noqa: BLE001
         live_sources = None
     out = {}

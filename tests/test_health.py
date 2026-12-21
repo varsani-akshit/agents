@@ -120,3 +120,20 @@ def test_probe_records_the_site_and_freshness(monkeypatch):
     names = {c for _, c in seen}
     assert {"Web app", "Public site", "HTTPS certificate", "Database", "Disk", "Scheduler",
             "News coming in", "Live prices", "Morning paper"} <= names
+
+
+def test_data_pages_count_as_written_whatever_date_they_carry(monkeypatch):
+    from datetime import date
+
+    monkeypatch.setattr(health, "_http", lambda url, timeout=10: ("ok", 5.0, "HTTP 200"))
+    monkeypatch.setattr(health, "_cert_days", lambda host: 40.0)
+    seen = {}
+    monkeypatch.setattr(health, "record", lambda grp, comp, state="ok", *a, **k: seen.__setitem__(comp, state))
+    slugs = [f"pytest-{i}" for i in range(9)]
+    for s in slugs:                                           # dated a day "early", as UTC does each morning
+        db.execute("INSERT INTO data_notes (slug, as_of, body) VALUES (%s, %s, '{}')", (s, date(2000, 1, 1)))
+    try:
+        health.probe()
+        assert seen["Data pages' read"] == "ok"
+    finally:
+        db.execute("DELETE FROM data_notes WHERE slug = ANY(%s)", (slugs,))
