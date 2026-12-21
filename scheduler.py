@@ -27,16 +27,31 @@ from notify import out
 log = logging.getLogger("mia.scheduler")
 
 
+JOB_NAMES = {"tick": "News and prices (every 30 min)", "edition": "Morning paper",
+             "daily_data": "Daily market data", "maintenance": "Nightly maintenance",
+             "data_daily": "Daily data feeds"}
+
+
 def _guard(name: str, fn) -> None:
     """Run a job, recording success/failure. Never propagates."""
+    import time
+
+    import health
+
+    t0 = time.monotonic()
     try:
         with db.job(name) as detail:
             result = fn()
             if isinstance(result, dict):
                 detail.update(result)
+        if name != "health":
+            health.record(health.JOBS, JOB_NAMES.get(name, name), "ok", (time.monotonic() - t0) * 1000,
+                          f"took {time.monotonic() - t0:.0f} s")
     except Exception as exc:  # noqa: BLE001
         log.exception("job %s failed", name)
         out.error(f"{name}: {type(exc).__name__}: {exc}")
+        health.record(health.JOBS, JOB_NAMES.get(name, name), "fail", (time.monotonic() - t0) * 1000,
+                      f"{type(exc).__name__}: {exc}")
 
 
 # ─────────────────────────────────── jobs ───────────────────────────────────
@@ -338,6 +353,9 @@ def job_maintenance() -> dict:
     from paper import threads
 
     detail["threads"] = threads.tidy()
+    import health
+
+    detail["health_pruned"] = health.prune()
     try:
         detail["judge_audit"] = judge.audit()
     except Exception as exc:  # noqa: BLE001 - the audit is a measurement, not a duty
@@ -447,6 +465,17 @@ EDITION_CRON = dict(hour=6, minute=30, timezone="Australia/Melbourne")
 
 
 # ─────────────────────────────────── runner ─────────────────────────────────
+def job_health() -> None:
+    """The five-minute uptime check. Not a job_runs row: 288 a day would bury
+    the real jobs, and the check records itself."""
+    import health
+
+    try:
+        health.probe()
+    except Exception:  # noqa: BLE001
+        log.exception("health probe failed")
+
+
 def build_scheduler() -> BlockingScheduler:
     sched = BlockingScheduler(
         timezone="UTC",
@@ -464,6 +493,8 @@ def build_scheduler() -> BlockingScheduler:
         IntervalTrigger(minutes=30, start_date=datetime.now(timezone.utc) + timedelta(minutes=15)),
         id="tick_prices",
     )
+    sched.add_job(job_health, IntervalTrigger(minutes=5), id="health",
+                  next_run_time=datetime.now(timezone.utc) + timedelta(seconds=20))
     sched.add_job(
         lambda: _guard("edition", job_edition),
         CronTrigger(**EDITION_CRON),
@@ -513,6 +544,7 @@ def build_background_scheduler():
         ("maintenance", job_maintenance, CronTrigger(hour=3, minute=0)),
     ):
         sched.add_job(lambda f=fn, i=job_id: _guard(i, f), trigger, id=job_id)
+    sched.add_job(job_health, IntervalTrigger(minutes=5), id="health")
     for job_id, fn, cron in DATA_JOBS:
         sched.add_job(lambda f=fn, i=job_id: _guard(i, f), CronTrigger(**cron), id=job_id)
     return sched

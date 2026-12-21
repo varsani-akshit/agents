@@ -33,7 +33,8 @@ _MAXMEM = 128 * _R * _N * 2
 # the URL is the credential. Everything else stays behind the session gate.
 # /api/paper/contribution carries its own bearer token (see web/app.py): it is
 # called by a scheduled task, not a signed-in browser.
-PUBLIC_PATHS = ("/login", "/logout", "/healthz", "/static", "/s", "/api/paper/contribution")
+PUBLIC_PATHS = ("/login", "/logout", "/healthz", "/static", "/s", "/api/paper/contribution",
+                "/api/heartbeat")
 
 
 def _derive(password: str, salt: str) -> str:
@@ -235,7 +236,7 @@ def is_admin(request) -> bool:
 # machinery.
 # Holdings and broker sessions are the owner's alone, even if reader accounts
 # come back: they are listed here so re-enabling someone can never expose them.
-ADMIN_PATHS = ("/status", "/add", "/portfolio", "/brokers", "/ideas", "/simulations")
+ADMIN_PATHS = ("/status", "/api/status", "/add", "/portfolio", "/brokers", "/ideas", "/simulations")
 
 
 def is_admin_path(path: str) -> bool:

@@ -1327,11 +1327,54 @@ async def world(request: Request):
 
 @app.get("/status", response_class=HTMLResponse)
 async def status(request: Request):
+    """Uptime: every part of Alfred, its state now and its last 90 days."""
+    return page(request, "status.html", {"active": "status"})
+
+
+@app.get("/api/status")
+async def api_status(days: int = 90):
+    import health
+
+    return await asyncio.to_thread(health.overview, max(7, min(days, 120)))
+
+
+@app.post("/api/heartbeat")
+async def api_heartbeat(request: Request):
+    """Another agent reporting in, so this page can watch it too.
+
+    Bearer MIA_STATUS_TOKEN; body {"group", "component", "state": ok|warn|fail,
+    "detail", "ms"}. With no token configured the endpoint is closed.
+    """
+    import hmac
+
+    import health
+
+    token = os.getenv("MIA_STATUS_TOKEN", "")
+    given = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+    if not token or not hmac.compare_digest(given.encode(), token.encode()):
+        return JSONResponse({"error": "unauthorised"}, 401)
+    try:
+        b = await request.json()
+    except ValueError:
+        return JSONResponse({"error": "body must be JSON"}, 400)
+    grp, comp = (b.get("group") or "").strip()[:80], (b.get("component") or "").strip()[:120]
+    if not grp or not comp:
+        return JSONResponse({"error": "group and component are required"}, 400)
+    if grp in health.GROUPS:
+        return JSONResponse({"error": "that group belongs to Alfred"}, 400)
+    ms = b.get("ms")
+    health.record(grp, comp, b.get("state") or "ok", float(ms) if isinstance(ms, (int, float)) else None,
+                  str(b.get("detail") or "")[:500])
+    return {"ok": True}
+
+
+@app.get("/status/system", response_class=HTMLResponse)
+async def status_system(request: Request):
     import data
     from brain import extract, llm
     from ingest import feeds
 
-    return page(request, "status.html", {
+    return page(request, "status_system.html", {
         "sources": feeds.source_health(),
         "feeds": data.freshness(),
         "routing": llm.routing_table(),
