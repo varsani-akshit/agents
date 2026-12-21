@@ -186,6 +186,40 @@ def _call_anthropic(model, system, user, schema, max_tokens) -> tuple[Any, int, 
     )
 
 
+def _check(r: httpx.Response) -> None:
+    """raise_for_status, with the provider's own explanation in the message:
+    "400 Bad Request" alone hid that a model rejected one setting."""
+    if r.status_code >= 400:
+        raise httpx.HTTPStatusError(
+            f"HTTP {r.status_code} from {r.request.url.host}: {r.text[:300].strip()}",
+            request=r.request, response=r)
+
+
+# How each Gemini model takes "do not reason first". Older Flash models want
+# thinkingBudget 0; the 3.5 Lite family rejects that with a bare 400 and wants
+# thinkingLevel instead, and the "-latest" aliases move between families
+# without notice. So try the budget, fall back to the level on a 400, and
+# remember which one the model took.
+_THINKING: dict[str, dict] = {}
+
+
+def _gemini_post(model: str, body: dict, timeout) -> httpx.Response:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    key = {"key": os.environ["GEMINI_API_KEY"]}
+    gen = body.setdefault("generationConfig", {})
+    if "thinkingConfig" in gen and model in _THINKING:
+        gen["thinkingConfig"] = _THINKING[model]
+    r = httpx.post(url, params=key, json=body, timeout=timeout)
+    if r.status_code == 400 and "thinkingConfig" in gen and model not in _THINKING:
+        gen["thinkingConfig"] = {"thinkingLevel": "low"}
+        r = httpx.post(url, params=key, json=body, timeout=timeout)
+        if r.status_code < 400:
+            log.info("gemini %s takes thinkingLevel, not thinkingBudget", model)
+            _THINKING[model] = gen["thinkingConfig"]
+    _check(r)
+    return r
+
+
 def _call_gemini(model, system, user, schema, max_tokens) -> tuple[Any, int, int]:
     generation: dict[str, Any] = {
         "responseMimeType": "application/json",
@@ -201,17 +235,11 @@ def _call_gemini(model, system, user, schema, max_tokens) -> tuple[Any, int, int
     # from their callers instead.
     if "pro" not in model:
         generation["thinkingConfig"] = {"thinkingBudget": 0}
-    r = httpx.post(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-        params={"key": os.environ["GEMINI_API_KEY"]},
-        json={
-            "systemInstruction": {"parts": [{"text": system}]},
-            "contents": [{"parts": [{"text": user}]}],
-            "generationConfig": generation,
-        },
-        timeout=180,
-    )
-    r.raise_for_status()
+    r = _gemini_post(model, {
+        "systemInstruction": {"parts": [{"text": system}]},
+        "contents": [{"parts": [{"text": user}]}],
+        "generationConfig": generation,
+    }, timeout=180)
     data = r.json()
     cand = data["candidates"][0]
     if cand.get("finishReason") == "MAX_TOKENS":
@@ -281,7 +309,7 @@ def _call_azure_json(model, system, user, schema, max_tokens):
     # five minutes; the read timeout grows with what was asked for.
     r = httpx.post(f"{base}/chat/completions", headers=headers, json=body,
                    timeout=httpx.Timeout(max(300, 60 + max_tokens * 0.025), connect=20))
-    r.raise_for_status()
+    _check(r)
     d = r.json()
     u = d.get("usage", {})
     text = (d["choices"][0]["message"].get("content") or "").strip()
@@ -422,17 +450,11 @@ def _text_gemini(model, system, user, max_tokens):
     # so the read timeout must cover full generation. Pro writing a long brief
     # comfortably exceeds three minutes; 180s here made the premium fallback
     # fail exactly when it was needed.
-    r = httpx.post(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-        params={"key": os.environ["GEMINI_API_KEY"]},
-        json={
-            "systemInstruction": {"parts": [{"text": system}]},
-            "contents": [{"parts": [{"text": user}]}],
-            "generationConfig": {"maxOutputTokens": max_tokens},
-        },
-        timeout=httpx.Timeout(600, connect=20),
-    )
-    r.raise_for_status()
+    r = _gemini_post(model, {
+        "systemInstruction": {"parts": [{"text": system}]},
+        "contents": [{"parts": [{"text": user}]}],
+        "generationConfig": {"maxOutputTokens": max_tokens},
+    }, timeout=httpx.Timeout(600, connect=20))
     d = r.json()
     parts = (d.get("candidates") or [{}])[0].get("content", {}).get("parts", []) or []
     text = "".join(p.get("text", "") for p in parts).strip()
@@ -506,7 +528,7 @@ def complete_text(
                                        {"role": "user", "content": user}]},
                     timeout=300,
                 )
-                r.raise_for_status()
+                _check(r)
                 d = r.json()
                 text = (d["choices"][0]["message"].get("content") or "").strip()
                 u = d.get("usage", {})

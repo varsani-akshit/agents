@@ -20,7 +20,7 @@ import os
 import shutil
 import time
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import db
@@ -238,8 +238,10 @@ def overview(days: int = 90) -> dict:
     for key in sorted(set(latest) | set(daily)):
         grp, comp = key
         lt = latest.get(key)
-        if lt and now - lt["at"] > timedelta(days=7) and not daily.get(key):
-            continue                                        # retired: a removed feed
+        seen = lt["at"].astimezone(MELBOURNE).date() if lt else max(
+            (date.fromisoformat(d) for d in daily.get(key, {})), default=None)
+        if seen is None or today - seen > timedelta(days=7):
+            continue                    # retired: a removed feed, a model no longer routed to
         state = lt["state"] if lt else "none"
         stale = STALE_AFTER.get(grp)
         if lt and stale and now - lt["at"] > stale:

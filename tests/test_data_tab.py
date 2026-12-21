@@ -163,19 +163,10 @@ def test_daily_closes_fill_from_live_prints_when_the_daily_feed_stops():
         db.execute("DELETE FROM instruments WHERE symbol='ZZFEED'")
 
 
-def test_lbma_falls_back_to_futures_when_refused(monkeypatch):
-    import httpx
-
+def test_gold_and_silver_daily_history_comes_from_futures(monkeypatch):
     from ingest import prices
 
-    class Refused:
-        def __init__(self, **k): pass
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
-        def get(self, url):
-            raise httpx.HTTPError("403 Forbidden")
     calls = []
-    monkeypatch.setattr(prices.httpx, "Client", Refused)
     monkeypatch.setattr(prices, "fetch_yfinance", lambda inst, period, interval: calls.append((inst, period)) or 5)
     assert prices.fetch_lbma([{"symbol": "GOLD", "source_id": "XAU"}], days=45) == 5
     assert calls == [([{"symbol": "GOLD", "source_id": "GC=F"}], "6mo")]

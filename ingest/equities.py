@@ -94,10 +94,13 @@ def sync_universe() -> dict:
 
 
 def _symbols(exchange: str | None = None, limit: int | None = None) -> list[str]:
-    sql = "SELECT symbol FROM securities"
+    # A listing that stopped trading (taken over, delisted) is rested in
+    # dead_listings and asked about again later, not every day.
+    sql = """SELECT symbol FROM securities
+             WHERE symbol NOT IN (SELECT symbol FROM dead_listings WHERE retry_after > now())"""
     params: list = []
     if exchange:
-        sql += " WHERE exchange = %s"
+        sql += " AND exchange = %s"
         params.append(exchange)
     sql += " ORDER BY symbol"
     if limit:
@@ -111,8 +114,12 @@ def fetch_prices(symbols: list[str] | None = None, period: str = "1y",
     an hour and invite rate limiting; yfinance fetches them in groups."""
     import yfinance as yf
 
+    import health
+    from advisor.bars import mark_dead, revive
+
     syms = symbols or _symbols()
-    total = 0
+    rested = {r["symbol"] for r in db.query("SELECT symbol FROM dead_listings")}
+    total, empty, failed_batches = 0, [], 0
     for i in range(0, len(syms), batch):
         chunk = syms[i:i + batch]
         try:
@@ -121,15 +128,20 @@ def fetch_prices(symbols: list[str] | None = None, period: str = "1y",
                                progress=False, threads=True)
         except Exception as exc:  # noqa: BLE001
             log.warning("price batch %d failed: %s", i // batch, exc)
+            failed_batches += 1
             continue
         rows = []
         for sym in chunk:
             try:
                 frame = data[sym] if len(chunk) > 1 else data
             except (KeyError, TypeError):
+                frame = None
+            if frame is None or frame.empty or frame["Close"].dropna().empty:
+                empty.append(sym)
+                mark_dead(sym, f"no prices from Yahoo over {period}")
                 continue
-            if frame is None or frame.empty:
-                continue
+            if sym in rested:
+                revive(sym)
             for ts, r in frame.iterrows():
                 close = r.get("Close")
                 if close is None or close != close:  # NaN
@@ -144,6 +156,12 @@ def fetch_prices(symbols: list[str] | None = None, period: str = "1y",
             rows,
         )
         log.info("prices %d/%d symbols", min(i + batch, len(syms)), len(syms))
+    if not symbols:                                   # the full universe, not a spot check
+        state = "fail" if failed_batches * batch >= len(syms) / 2 else "warn" if failed_batches else "ok"
+        health.record(health.MARKET, "Stock universe · yfinance", state,
+                      detail=f"{len(syms) - len(empty)} of {len(syms)} listings priced"
+                             + (f"; rested {len(empty)} that stopped trading: {', '.join(empty[:8])}" if empty else "")
+                             + (f"; {failed_batches} batches failed" if failed_batches else ""))
     return total
 
 

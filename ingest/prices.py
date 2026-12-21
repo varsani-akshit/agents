@@ -210,52 +210,28 @@ def fetch_coingecko_spot(instruments: list[dict]) -> int:
 
 
 # ────────────────────────────────── spot metals ─────────────────────────────
-# Gold and silver as actual spot rather than front-month futures. LBMA is the
-# official price (daily fixes back to 1968); gold-api.com provides the live
-# quote between fixes. Both are free and keyless.
-_LBMA = {
-    "XAU": "https://prices.lbma.org.uk/json/gold_pm.json",
-    "XAG": "https://prices.lbma.org.uk/json/silver.json",
-}
+# Gold and silver: gold-api.com gives the live spot quote (free, keyless);
+# daily closes come from front-month futures (see fetch_lbma).
 _SPOT_API = "https://api.gold-api.com/price/{sid}"
 _FUTURES = {"XAU": "GC=F", "XAG": "SI=F"}
 
 
 def fetch_lbma(instruments: list[dict], days: int | None = None) -> int:
-    """Daily history from the LBMA fixes. days=None loads everything (1968-)."""
+    """Daily gold and silver history.
+
+    This read the LBMA fixes until September 2026, when the LBMA site went
+    behind a Cloudflare check that refuses every server: it failed daily and
+    only a futures fallback kept the history going. Front-month futures
+    (GC=F, SI=F) close within about 1% of spot, so they are now the daily
+    source outright; the LBMA history already stored (1968 to Sept 2026)
+    stays, and gold-api.com still gives the live spot between closes.
+    """
     total = 0
     for inst in instruments:
-        url = _LBMA.get(str(inst["source_id"]))
-        if not url:
-            continue
-        try:
-            with httpx.Client(timeout=60) as client:
-                data = client.get(url).raise_for_status().json()
-        except Exception as exc:  # noqa: BLE001
-            # Since Sept 2026 the LBMA site sits behind a Cloudflare check that
-            # refuses servers. Front-month futures close within about 1% of
-            # spot, which beats a daily history that silently stops.
-            fut = _FUTURES.get(str(inst["source_id"]))
-            log.warning("lbma %s failed (%s); using %s daily closes", inst["symbol"], exc, fut)
-            # Known since Sept 2026 and covered by futures, so a warning, not a failure.
-            health.record(health.MARKET, f"{inst['symbol']} · lbma", "warn" if fut else "fail",
-                          detail=f"LBMA refused ({str(exc)[:120]}); using {fut} closes" if fut else str(exc)[:300])
-            if fut:
-                total += fetch_yfinance([{"symbol": inst["symbol"], "source_id": fut}],
-                                        period="6mo" if days else "max", interval="1d")
-            continue
-        health.record(health.MARKET, f"{inst['symbol']} · lbma", "ok", detail="daily fixes")
-        if days:
-            data = data[-days:]
-        rows = []
-        for row in data:
-            usd = (row.get("v") or [None])[0]
-            if not usd:  # early-history gaps and unpriced dates are zeros
-                continue
-            ts = datetime.fromisoformat(row["d"]).replace(tzinfo=timezone.utc)
-            rows.append((inst["symbol"], ts, float(usd), None, None, None, None, "1d", "lbma"))
-        total += _store(rows)
-        log.info("lbma %s: %d rows", inst["symbol"], len(rows))
+        fut = _FUTURES.get(str(inst["source_id"]))
+        if fut:
+            total += fetch_yfinance([{"symbol": inst["symbol"], "source_id": fut}],
+                                    period="6mo" if days else "max", interval="1d")
     return total
 
 

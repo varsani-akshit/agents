@@ -137,3 +137,70 @@ def test_data_pages_count_as_written_whatever_date_they_carry(monkeypatch):
         assert seen["Data pages' read"] == "ok"
     finally:
         db.execute("DELETE FROM data_notes WHERE slug = ANY(%s)", (slugs,))
+
+
+def test_gemini_learns_which_thinking_setting_a_model_takes(monkeypatch):
+    import httpx
+
+    from brain import llm
+
+    sent = []
+
+    def fake_post(url, params=None, json=None, timeout=None):
+        sent.append(dict(json["generationConfig"].get("thinkingConfig") or {}))
+        ok = "thinkingBudget" not in (json["generationConfig"].get("thinkingConfig") or {})
+        req = httpx.Request("POST", url)
+        body = {"candidates": [{"content": {"parts": [{"text": '{"a": 1}'}]}}], "usageMetadata": {}}
+        return httpx.Response(200, json=body, request=req) if ok else \
+            httpx.Response(400, json={"error": {"message": "invalid argument"}}, request=req)
+    monkeypatch.setattr(llm.httpx, "post", fake_post)
+    monkeypatch.setattr(llm, "_THINKING", {})
+    schema = {"type": "object", "properties": {"a": {"type": "integer"}}}
+    assert llm._call_gemini("lite-x", "s", "u", schema, 100)[0] == {"a": 1}
+    assert sent == [{"thinkingBudget": 0}, {"thinkingLevel": "low"}]
+    llm._call_gemini("lite-x", "s", "u", schema, 100)
+    assert sent[-1] == {"thinkingLevel": "low"} and len(sent) == 3     # remembered: one call, not two
+
+
+def test_provider_errors_carry_the_providers_reason():
+    import httpx
+
+    from brain import llm
+
+    r = httpx.Response(400, text='{"error": "content_filter: violence"}', request=httpx.Request("POST", "https://x.test/v1"))
+    with pytest.raises(httpx.HTTPStatusError, match="content_filter"):
+        llm._check(r)
+
+
+def test_listings_that_stopped_trading_are_rested(monkeypatch):
+    import pandas as pd
+
+    from ingest import equities
+
+    db.execute("INSERT INTO securities (symbol, name, exchange) VALUES ('ZZLIVE.AX','Live','ASX'), ('ZZGONE.AX','Gone','ASX') ON CONFLICT DO NOTHING")
+    idx = pd.to_datetime(["2026-12-21"])
+    frame = pd.concat({"ZZLIVE.AX": pd.DataFrame({"Close": [1.5], "Volume": [10]}, index=idx),
+                       "ZZGONE.AX": pd.DataFrame({"Close": [float("nan")], "Volume": [0]}, index=idx)}, axis=1)
+    import yfinance
+    monkeypatch.setattr(yfinance, "download", lambda *a, **k: frame)
+    monkeypatch.setattr(equities, "_symbols", lambda *a, **k: ["ZZGONE.AX", "ZZLIVE.AX"])
+    seen = []
+    monkeypatch.setattr(health, "record", lambda *a, **k: seen.append((a, k)))
+    try:
+        equities.fetch_prices()
+        assert db.one("SELECT 1 AS x FROM dead_listings WHERE symbol='ZZGONE.AX'")
+        assert not db.one("SELECT 1 AS x FROM dead_listings WHERE symbol='ZZLIVE.AX'")
+        assert seen[-1][0][:3] == (health.MARKET, "Stock universe · yfinance", "ok")
+        assert "ZZGONE.AX" in seen[-1][1]["detail"]
+    finally:
+        db.execute("DELETE FROM security_prices WHERE symbol LIKE 'ZZ%%'")
+        db.execute("DELETE FROM dead_listings WHERE symbol LIKE 'ZZ%%'")
+        db.execute("DELETE FROM securities WHERE symbol LIKE 'ZZ%%'")
+
+
+def test_parts_no_longer_used_leave_the_page():
+    old = datetime.now(timezone.utc).date() - timedelta(days=20)
+    db.execute("INSERT INTO health_daily (grp, component, day, checks) VALUES (%s, 'Old model', %s, 5)", (G, old))
+    health.record(G, "Current", "ok")
+    names = [c["name"] for g in health.overview(90)["groups"] if g["name"] == G for c in g["components"]]
+    assert names == ["Current"]
