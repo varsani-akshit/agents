@@ -204,3 +204,50 @@ def test_parts_no_longer_used_leave_the_page():
     health.record(G, "Current", "ok")
     names = [c["name"] for g in health.overview(90)["groups"] if g["name"] == G for c in g["components"]]
     assert names == ["Current"]
+
+
+def test_fred_downloads_are_watched_per_series(monkeypatch):
+    from datetime import date
+
+    import httpx
+
+    from ingest import fred
+
+    seen = []
+    monkeypatch.setattr(health, "record", lambda grp, comp, state="ok", ms=None, detail=None: seen.append((grp, comp, state, detail)))
+    monkeypatch.setattr(fred.config, "FRED_API_KEY", "k")
+    monkeypatch.setattr(fred, "_labels", lambda: {"DGSX": "Test yield", "QX": "Test quarterly"})
+    import time as _t
+
+    fresh = lambda days, f, word: (_t.time(), {"frequency_short": f, "frequency": word,  # noqa: E731
+        "last_updated": (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S-06")})
+    monkeypatch.setattr(fred, "_META", {"DGSX": fresh(1, "D", "Daily"), "QX": fresh(30, "Q", "Quarterly"),
+                                        "OLDX": fresh(60, "D", "Daily")})
+    today = date.today()
+
+    class Client:
+        def __init__(self, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def get(self, url, params=None):
+            sid = params["series_id"]
+            req = httpx.Request("GET", url)
+            if sid == "BADX":
+                return httpx.Response(400, text="Bad Request. The series does not exist.", request=req)
+            when = {"DGSX": today - timedelta(days=3), "QX": today - timedelta(days=120),
+                    "OLDX": today - timedelta(days=40)}[sid]
+            return httpx.Response(200, json={"observations": [{"date": when.isoformat(), "value": "4.1"},
+                                                              {"date": when.isoformat(), "value": "."}]}, request=req)
+    monkeypatch.setattr(fred.httpx, "Client", Client)
+    assert len(fred.fetch_series("DGSX")) == 1                       # the "." placeholder is skipped
+    fred.fetch_series("QX")
+    fred.fetch_series("OLDX")
+    assert fred.fetch_series("BADX") == []
+    by = {c: (g, s, d) for g, c, s, d in seen}
+    assert by["Test yield (DGSX)"][:2] == (health.ECON, "ok") and "(daily)" in by["Test yield (DGSX)"][2]
+    assert by["Test quarterly (QX)"][1] == "ok"         # data months old is normal when FRED still updates it
+    assert by["OLDX"][1] == "warn" and "may be discontinued" in by["OLDX"][2]
+    assert by["BADX"][1] == "fail" and "does not exist" in by["BADX"][2]
+    monkeypatch.setattr(fred.config, "FRED_API_KEY", "")
+    fred.fetch_series("DGSX")
+    assert seen[-1][2:] == ("fail", "FRED_API_KEY is not set")
