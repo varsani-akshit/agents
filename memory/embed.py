@@ -184,21 +184,31 @@ def _key(text: str) -> str:
 
 
 def _call_with_retry(p: _Provider, texts: list[str], input_type: str) -> list[list[float]]:
+    import health
+
+    name = f"Embeddings · {p.name}"
     last: Exception | None = None
     for attempt in range(4):
+        t0 = time.monotonic()
         try:
-            return p.call(texts, input_type)
+            out = p.call(texts, input_type)
+            # A success after retries still means the provider pushed back.
+            health.record(health.MODELS, name, "warn" if attempt else "ok", (time.monotonic() - t0) * 1000,
+                          f"needed {attempt + 1} tries: {last}"[:300] if attempt else None)
+            return out
         except httpx.HTTPStatusError as exc:
             last = exc
             if exc.response.status_code in (429, 500, 502, 503):
                 time.sleep(2 * (attempt + 1))
                 continue
+            health.record(health.MODELS, name, "fail", detail=f"HTTP {exc.response.status_code}")
             raise EmbeddingUnavailable(
                 f"{p.name} HTTP {exc.response.status_code}: {exc.response.text[:200]}"
             ) from exc
         except Exception as exc:  # noqa: BLE001
             last = exc
             time.sleep(1.5 * (attempt + 1))
+    health.record(health.MODELS, name, "fail", detail=f"failed after retries: {last}"[:300])
     raise EmbeddingUnavailable(f"{p.name} failed after retries: {last}")
 
 

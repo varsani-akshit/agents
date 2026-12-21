@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
@@ -128,19 +129,29 @@ def age_window(src: dict, override: int | None = None) -> int:
 
 def fetch_source(src: dict, max_age_hours: int | None = None) -> list[dict]:
     """Parse one feed into normalised document dicts. Never raises."""
+    import health
+
+    t0 = time.monotonic()
+    # Searches built from the portfolio come and go; only the standing list is watched.
+    watch = (lambda *a, **k: health.record(health.NEWS, src["name"], *a, **k)) \
+        if not src.get("personal") else (lambda *a, **k: None)
     try:
         with httpx.Client(timeout=25, headers=_HEADERS, follow_redirects=True) as client:
             resp = client.get(src["url"])
         if resp.status_code != 200:
             log.warning("feed %s HTTP %s", src["name"], resp.status_code)
+            watch("fail", (time.monotonic() - t0) * 1000, f"HTTP {resp.status_code}")
             return []
         parsed = feedparser.parse(resp.content)
     except Exception as exc:  # noqa: BLE001
         log.warning("feed %s failed: %s", src["name"], exc)
+        watch("fail", (time.monotonic() - t0) * 1000, f"{type(exc).__name__}: {exc}")
         return []
     if not parsed.entries:
         log.warning("feed %s returned 0 entries", src["name"])
+        watch("warn", (time.monotonic() - t0) * 1000, "answered, but with no articles")
         return []
+    watch("ok", (time.monotonic() - t0) * 1000, f"{len(parsed.entries)} articles")
 
     cutoff = datetime.now(timezone.utc) - timedelta(hours=age_window(src, max_age_hours))
     docs = []

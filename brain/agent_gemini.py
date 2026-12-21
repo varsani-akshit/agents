@@ -136,13 +136,21 @@ class _GeminiError(Exception):
 
 
 def _post(model: str, payload: dict) -> dict:
+    import health
+
+    name = f"Gemini · {model} (agent)"
     last: Exception | None = None
     for attempt in range(5):
+        t0 = time.monotonic()
         try:
-            return _stream(model, payload)
+            out = _stream(model, payload)
+            health.record(health.MODELS, name, "warn" if attempt else "ok", (time.monotonic() - t0) * 1000,
+                          f"needed {attempt + 1} tries: {last}"[:300] if attempt else None)
+            return out
         except _GeminiError as exc:
             last = exc
             if exc.status not in (429, 500, 502, 503, 504):
+                health.record(health.MODELS, name, "fail", detail=f"HTTP {exc.status}: {exc}"[:300])
                 raise RuntimeError(f"gemini {exc}") from exc
             wait = min(4 * (attempt + 1), 45)
             log.warning("HTTP %s — waiting %ss before retry %d/5", exc.status, wait, attempt + 1)
@@ -151,6 +159,7 @@ def _post(model: str, payload: dict) -> dict:
             last = exc
             log.warning("gemini attempt %d/5 failed: %s", attempt + 1, exc)
             time.sleep(2 * (attempt + 1))
+    health.record(health.MODELS, name, "fail", detail=f"failed after retries: {last}"[:300])
     raise RuntimeError(f"gemini failed after retries: {last}")
 
 

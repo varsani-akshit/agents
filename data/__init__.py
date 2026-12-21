@@ -23,6 +23,7 @@ import yaml
 
 import config
 import db
+import health
 
 log = logging.getLogger("alfred.data")
 _CONF = config.CONFIG_DIR / "data.yaml"
@@ -96,8 +97,11 @@ def run(source: str, fn: Callable[..., dict | None], **kw) -> dict:
     except Exception as exc:  # noqa: BLE001 - recorded, then reported
         log.warning("%s failed: %s", source, exc)
         record(source, False, seconds=time.time() - t0, error=f"{type(exc).__name__}: {exc}"[:500])
+        health.record(health.DATA, source, "fail", (time.time() - t0) * 1000, f"{type(exc).__name__}: {exc}")
         return {"source": source, "ok": False, "error": str(exc)}
     rows = int(out.get("rows", 0))
+    health.record(health.DATA, source, "ok" if rows else "warn", (time.time() - t0) * 1000,
+                  f"{rows} rows" if rows else "ran, but brought no new rows")
     detail = {k: v for k, v in out.items() if k != "rows"}
     record(source, True, rows, time.time() - t0, detail=detail)
     log.info("%s: %d rows in %.0fs", source, rows, time.time() - t0)

@@ -981,3 +981,37 @@ CREATE TABLE IF NOT EXISTS data_notes (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (slug, as_of)
 );
+
+-- Uptime: every check Alfred makes on its own parts (feeds, models, prices,
+-- jobs, the site), rolled up by Melbourne day for the 90-day bars on /status.
+CREATE TABLE IF NOT EXISTS health_daily (
+    grp         TEXT NOT NULL,
+    component   TEXT NOT NULL,
+    day         DATE NOT NULL,
+    checks      INT NOT NULL DEFAULT 0,
+    fails       INT NOT NULL DEFAULT 0,
+    warns       INT NOT NULL DEFAULT 0,
+    last_error  TEXT,
+    PRIMARY KEY (grp, component, day)
+);
+CREATE TABLE IF NOT EXISTS health_latest (
+    grp         TEXT NOT NULL,
+    component   TEXT NOT NULL,
+    at          TIMESTAMPTZ NOT NULL,
+    state       TEXT NOT NULL,
+    ms          INT,
+    detail      TEXT,
+    last_ok     TIMESTAMPTZ,
+    last_fail   TIMESTAMPTZ,
+    streak      INT NOT NULL DEFAULT 0,
+    PRIMARY KEY (grp, component)
+);
+CREATE TABLE IF NOT EXISTS health_events (
+    id          BIGSERIAL PRIMARY KEY,
+    at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    grp         TEXT NOT NULL,
+    component   TEXT NOT NULL,
+    state       TEXT NOT NULL,
+    detail      TEXT
+);
+CREATE INDEX IF NOT EXISTS health_events_at_idx ON health_events (at DESC);

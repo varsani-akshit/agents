@@ -22,12 +22,14 @@ import json
 import logging
 import os
 import re
+import time
 from typing import Any
 
 import httpx
 
 import config
 import db
+import health
 from brain import spend
 
 log = logging.getLogger("mia.llm")
@@ -318,6 +320,7 @@ def complete_json(
             log.debug("provider for %s unavailable, skipping", attempt)
             continue
         provider, model = parse_spec(attempt)
+        t0 = time.monotonic()
         try:
             if provider == "anthropic":
                 payload, itok, otok = _call_anthropic(model, system, user, schema, max_tokens)
@@ -354,11 +357,14 @@ def complete_json(
             if attempt != spec:
                 log.warning("%s fell back to %s", spec, attempt)
             log.info("%s via %s: $%.5f (in=%s out=%s)", purpose, attempt, usd, itok, otok)
+            health.record(health.MODELS, health.model_name(attempt), "ok", (time.monotonic() - t0) * 1000)
             return _coerce(payload, schema)
 
         except Exception as exc:  # noqa: BLE001
             last = exc
             log.warning("%s failed on %s: %s", purpose, attempt, str(exc)[:200])
+            health.record(health.MODELS, health.model_name(attempt), "fail", (time.monotonic() - t0) * 1000,
+                          f"{purpose}: {str(exc)[:300]}")
 
     raise ProviderError(f"all providers failed for {purpose}: {last}")
 
@@ -479,6 +485,7 @@ def complete_text(
         if not available(attempt):
             continue
         provider, model = parse_spec(attempt)
+        t0 = time.monotonic()
         try:
             if provider == "anthropic":
                 text, itok, otok = _text_anthropic(model, system, user, max_tokens)
@@ -521,10 +528,13 @@ def complete_text(
                                output_tokens=otok, usd=price(attempt, itok, otok),
                                prompt={"system_instruction": system, "query": user},
                                completion=text)
+            health.record(health.MODELS, health.model_name(attempt), "ok", (time.monotonic() - t0) * 1000)
             # Callers that report cost had to query api_calls afterwards, and
             # the one that did not simply reported zero.
             return (text, price(attempt, itok, otok)) if with_cost else text
         except Exception as exc:  # noqa: BLE001
             last = exc
             log.warning("%s via %s failed: %s", purpose, attempt, exc)
+            health.record(health.MODELS, health.model_name(attempt), "fail", (time.monotonic() - t0) * 1000,
+                          f"{purpose}: {str(exc)[:300]}")
     raise ProviderError(f"{purpose}: all providers failed ({last})")

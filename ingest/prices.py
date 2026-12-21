@@ -14,6 +14,7 @@ import yaml
 
 import config
 import db
+import health
 
 warnings.filterwarnings("ignore")
 log = logging.getLogger("mia.prices")
@@ -91,14 +92,18 @@ def fetch_yfinance(instruments: list[dict], period: str, interval: str) -> int:
     for inst in instruments:
         sym, sid = inst["symbol"], str(inst["source_id"])
         is_rate = bool(inst.get("is_rate", False))
+        name = f"{sym} · yfinance"
         try:
             hist = yf.Ticker(sid).history(period=period, interval=interval, auto_adjust=False)
         except Exception as exc:  # noqa: BLE001
             log.warning("yfinance %s (%s) failed: %s", sym, sid, exc)
+            health.record(health.MARKET, name, "fail", detail=f"{sid}: {exc}"[:300])
             continue
         if hist is None or hist.empty:
             log.warning("yfinance %s (%s) returned no rows", sym, sid)
+            health.record(health.MARKET, name, "fail", detail=f"{sid} returned no prices")
             continue
+        health.record(health.MARKET, name, "ok", detail=f"{sid} {interval}")
 
         rows = []
         for ts, r in hist.iterrows():
@@ -144,7 +149,9 @@ def fetch_coingecko(instruments: list[dict], days: int = 365) -> int:
                 data = r.json()
             except Exception as exc:  # noqa: BLE001
                 log.warning("coingecko %s failed: %s", sym, exc)
+                health.record(health.MARKET, f"{sym} · coingecko", "fail", detail=str(exc)[:300])
                 continue
+            health.record(health.MARKET, f"{sym} · coingecko", "ok", detail="daily history")
             rows = []
             for ms, price in data.get("prices", []):
                 ts = datetime.fromtimestamp(ms / 1000, tz=timezone.utc)
@@ -186,11 +193,15 @@ def fetch_coingecko_spot(instruments: list[dict]) -> int:
             data = r.json()
     except Exception as exc:  # noqa: BLE001
         log.warning("coingecko spot failed: %s", exc)
+        for inst in instruments:
+            health.record(health.MARKET, f"{inst['symbol']} · coingecko", "fail", detail=str(exc)[:300])
         return 0
     ts = datetime.now(timezone.utc).replace(second=0, microsecond=0)
     rows = []
     for inst in instruments:
         px = data.get(str(inst["source_id"]), {}).get("usd")
+        health.record(health.MARKET, f"{inst['symbol']} · coingecko", "ok" if px else "fail",
+                      detail="live spot" if px else "no price in the answer")
         if px:
             rows.append(
                 (inst["symbol"], ts, float(px), None, None, None, None, "15m", "coingecko")
@@ -226,10 +237,14 @@ def fetch_lbma(instruments: list[dict], days: int | None = None) -> int:
             # spot, which beats a daily history that silently stops.
             fut = _FUTURES.get(str(inst["source_id"]))
             log.warning("lbma %s failed (%s); using %s daily closes", inst["symbol"], exc, fut)
+            # Known since Sept 2026 and covered by futures, so a warning, not a failure.
+            health.record(health.MARKET, f"{inst['symbol']} · lbma", "warn" if fut else "fail",
+                          detail=f"LBMA refused ({str(exc)[:120]}); using {fut} closes" if fut else str(exc)[:300])
             if fut:
                 total += fetch_yfinance([{"symbol": inst["symbol"], "source_id": fut}],
                                         period="6mo" if days else "max", interval="1d")
             continue
+        health.record(health.MARKET, f"{inst['symbol']} · lbma", "ok", detail="daily fixes")
         if days:
             data = data[-days:]
         rows = []
@@ -253,10 +268,13 @@ def fetch_spot_live(instruments: list[dict]) -> int:
             with httpx.Client(timeout=20) as client:
                 data = client.get(_SPOT_API.format(sid=inst["source_id"])).raise_for_status().json()
             px = data.get("price")
+            health.record(health.MARKET, f"{inst['symbol']} · gold-api", "ok" if px else "fail",
+                          detail="live spot" if px else "no price in the answer")
             if px:
                 rows.append((inst["symbol"], ts, float(px), None, None, None, None, "15m", "gold-api"))
         except Exception as exc:  # noqa: BLE001
             log.warning("spot %s failed: %s", inst["symbol"], exc)
+            health.record(health.MARKET, f"{inst['symbol']} · gold-api", "fail", detail=str(exc)[:300])
     return _store(rows)
 
 
