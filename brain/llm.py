@@ -341,6 +341,43 @@ def _call_openai_compatible(base: str, key: str, model, system, user, schema, ma
     )
 
 
+# Writes this long are streamed. Waiting for a whole 20,000-token reply in
+# one read timed out the paper's editor at eleven minutes; streamed, the clock
+# only measures silence, so a slow but working model is never cut off.
+LONG_WRITE = 8000
+STALL_SECONDS = 120
+
+
+def _azure_stream(base: str, headers: dict, body: dict) -> tuple[str, str, dict]:
+    """POST with stream=true; returns (text, finish_reason, usage)."""
+    body = {**body, "stream": True, "stream_options": {"include_usage": True}}
+    parts, why, usage = [], "?", {}
+    with httpx.stream("POST", f"{base}/chat/completions", headers=headers, json=body,
+                      timeout=httpx.Timeout(STALL_SECONDS, connect=20)) as r:
+        if r.status_code >= 400:
+            r.read()
+            _check(r)
+        for line in r.iter_lines():
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            try:
+                ev = json.loads(data)
+            except json.JSONDecodeError:
+                continue
+            if ev.get("usage"):
+                usage = ev["usage"]
+            for ch in ev.get("choices") or []:
+                piece = (ch.get("delta") or {}).get("content")
+                if piece:
+                    parts.append(piece)
+                if ch.get("finish_reason"):
+                    why = ch["finish_reason"]
+    return "".join(parts).strip(), why, usage
+
+
 def _call_azure_json(model, system, user, schema, max_tokens):
     """Azure Foundry chat completion returning schema-shaped JSON.
 
@@ -365,16 +402,17 @@ def _call_azure_json(model, system, user, schema, max_tokens):
     }
     if model.startswith("gpt-"):
         body["response_format"] = {"type": "json_object"}
-    # A long write (the paper's editor asks for ~20k tokens) outlasts a fixed
-    # five minutes; the read timeout grows with what was asked for.
-    r = httpx.post(f"{base}/chat/completions", headers=headers, json=body,
-                   timeout=httpx.Timeout(max(300, 60 + max_tokens * 0.025), connect=20))
-    _check(r)
-    d = r.json()
-    u = d.get("usage", {})
-    choice = d["choices"][0]
-    text = (choice["message"].get("content") or "").strip()
-    why = choice.get("finish_reason") or "?"
+    if max_tokens >= LONG_WRITE:
+        text, why, u = _azure_stream(base, headers, body)
+    else:
+        r = httpx.post(f"{base}/chat/completions", headers=headers, json=body,
+                       timeout=httpx.Timeout(300, connect=20))
+        _check(r)
+        d = r.json()
+        u = d.get("usage", {})
+        choice = d["choices"][0]
+        text = (choice["message"].get("content") or "").strip()
+        why = choice.get("finish_reason") or "?"
     if not text:
         raise ProviderError(f"empty completion (finish_reason {why}; reasoning may have consumed the budget)")
     try:

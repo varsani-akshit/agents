@@ -304,3 +304,55 @@ def test_azure_says_why_a_reply_was_unreadable(monkeypatch):
     monkeypatch.setattr(llm, "_azure_base", lambda model: ("https://x.test/v1", {}))
     with pytest.raises(llm.ProviderError, match="finish_reason content_filter"):
         llm._call_azure_json("Llama", "s", "u", {"type": "object"}, 100)
+
+
+def test_a_refusal_or_a_stall_moves_to_the_next_model(monkeypatch):
+    from brain import llm, router
+
+    tried = []
+
+    def fake(spec, **kw):
+        tried.append(spec)
+        if spec == "azure:a":
+            raise llm.ProviderError("HTTP 400: The response was filtered due to the prompt triggering the content management policy")
+        if spec == "azure:b":
+            raise llm.ProviderError("The read operation timed out")
+        return {"ok": 1}
+    monkeypatch.setattr(router.llm, "complete_json", fake)
+    monkeypatch.setattr(router, "chain_for", lambda role, premium_site=None: ["azure:a", "azure:b", "gemini:c"])
+    assert router.complete_json("judge", system="s", user="u", schema={}, purpose="t") == ({"ok": 1}, "gemini:c")
+    assert tried == ["azure:a", "azure:b", "gemini:c"]                 # one try each, no hopeless repeats
+    assert router._same_again(llm.ProviderError("HTTP 429 Too Many Requests"))   # a rate limit is worth a second go
+
+
+def test_long_azure_writes_are_streamed(monkeypatch):
+    import httpx
+
+    from brain import llm
+
+    events = ['data: {"choices":[{"delta":{"content":"{\\"items\\": [1, "}}]}',
+              'data: {"choices":[{"delta":{"content":"2]}"},"finish_reason":"stop"}]}',
+              'data: {"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":9}}', "data: [DONE]"]
+
+    class Stream:
+        status_code = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def iter_lines(self): return iter(events)
+    calls = []
+    monkeypatch.setattr(llm.httpx, "stream", lambda method, url, **k: calls.append(k["json"]) or Stream())
+    monkeypatch.setattr(llm, "_azure_base", lambda model: ("https://x.test/v1", {}))
+    out, i, o = llm._call_azure_json("gpt-5.5", "s", "u", {"type": "object"}, 20000)
+    assert out == {"items": [1, 2]} and (i, o) == (7, 9) and calls[0]["stream"] is True
+
+
+def test_a_feed_with_a_failed_part_is_degraded(monkeypatch):
+    import data
+
+    seen = []
+    monkeypatch.setattr(health, "record", lambda grp, comp, state="ok", ms=None, detail=None: seen.append((state, detail)))
+    monkeypatch.setattr(data, "record", lambda *a, **k: None)
+    data.run("pytest-macro", lambda: {"rows": 50, "gpr_error": "xlrd too old"})
+    assert seen[-1][0] == "warn" and "gpr failed: xlrd too old" in seen[-1][1]
+    data.run("pytest-macro", lambda: {"rows": 50, "gpr_error": None})
+    assert seen[-1] == ("ok", "50 rows")
