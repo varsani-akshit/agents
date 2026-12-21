@@ -29,17 +29,17 @@ log = logging.getLogger("mia.health")
 MELBOURNE = ZoneInfo("Australia/Melbourne")
 
 # The page's sections, in reading order.
-SITE, FRESH, JOBS, MODELS, MARKET, DATA, NEWS = (
+SITE, FRESH, JOBS, MODELS, MARKET, ECON, DATA, NEWS = (
     "Site and server", "Data freshness", "Scheduled jobs", "AI models",
-    "Market data", "Data feeds", "News sources")
-GROUPS = (SITE, FRESH, JOBS, MODELS, MARKET, DATA, NEWS)
+    "Market data", "Economic data (FRED)", "Data feeds", "News sources")
+GROUPS = (SITE, FRESH, JOBS, MODELS, MARKET, ECON, DATA, NEWS)
 
 # A part not checked for this long is shown as "not checked lately" rather
 # than as working. Models are only called when there is work, so they never go
 # stale; the jobs have their own schedules and the freshness checks cover them.
 STALE_AFTER = {SITE: timedelta(minutes=15), FRESH: timedelta(minutes=15),
                NEWS: timedelta(hours=6), MARKET: timedelta(hours=6),
-               DATA: timedelta(hours=30), JOBS: timedelta(hours=30)}
+               DATA: timedelta(hours=30), JOBS: timedelta(hours=30), ECON: timedelta(hours=30)}
 
 
 def _day(at: datetime) -> str:
