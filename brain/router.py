@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 
 from brain import client, llm
 
@@ -71,6 +72,15 @@ def chain_for(role: str, *, premium_site: str | None = None) -> list[str]:
     return [s for s in roles[role] if llm.available(s)] or roles[role][:1]
 
 
+def _pause(exc: Exception, attempt: int) -> None:
+    """A rate limit or a busy server clears in seconds; retrying at once just
+    hits it again and spills onto the next (often weaker) model. Llama on
+    Azure returned 429 and 503 in bursts while the tick sorted articles."""
+    text = str(exc)
+    if attempt == 0 and any(code in text for code in ("429", "503", "Too Many Requests", "Service Unavailable")):
+        time.sleep(4)
+
+
 def complete_json(role: str, *, system: str, user: str, schema: dict,
                   purpose: str, max_tokens: int = 3000,
                   premium_site: str | None = None) -> tuple[dict, str]:
@@ -96,6 +106,7 @@ def complete_json(role: str, *, system: str, user: str, schema: dict,
                 last = exc
                 log.warning("%s: role=%s %s attempt %d failed (%s)",
                             purpose, role, spec, attempt + 1, str(exc)[:160])
+                _pause(exc, attempt)
     raise llm.ProviderError(f"{purpose}: role '{role}' exhausted its chain ({last})")
 
 
@@ -121,4 +132,5 @@ def complete_text(role: str, *, system: str, user: str, purpose: str,
                 last = exc
                 log.warning("%s: role=%s %s attempt %d failed (%s)",
                             purpose, role, spec, attempt + 1, str(exc)[:160])
+                _pause(exc, attempt)
     raise llm.ProviderError(f"{purpose}: role '{role}' exhausted its chain ({last})")

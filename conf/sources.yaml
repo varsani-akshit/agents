@@ -107,8 +107,12 @@
 - name: Investing.com — economy
   url: https://www.investing.com/rss/news_14.rss
   tier: 3
-- name: CoinDesk
-  url: https://www.coindesk.com/arc/outboundfeeds/rss/
+# CoinDesk rate-limits servers (HTTP 429 every fetch, Dec 2026); these two replace it.
+- name: Cointelegraph
+  url: https://cointelegraph.com/rss
+  tier: 3
+- name: The Block
+  url: https://www.theblock.co/rss.xml
   tier: 3
 
 # Business and market press for the three covered exchanges. The market beats
@@ -123,8 +127,12 @@
 - name: Livemint Markets (IN)
   url: https://www.livemint.com/rss/markets
   tier: 2
-- name: Moneycontrol Markets (IN)
-  url: https://www.moneycontrol.com/rss/marketreports.xml
+# Moneycontrol refuses servers on every feed (HTTP 403, Dec 2026); these two replace it.
+- name: NDTV Profit (IN)
+  url: https://feeds.feedburner.com/ndtvprofit-latest
+  tier: 2
+- name: Business Today — markets (IN)
+  url: https://www.businesstoday.in/rssfeeds/?id=225346
   tier: 2
 
 # ── Added 2026-10-28: the brief leads with the news, so it reads the world ──
